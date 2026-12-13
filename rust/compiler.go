@@ -529,8 +529,14 @@ func (compiler *baseCompiler) compilerFlags(ctx ModuleContext, flags Flags) Flag
 			// A static executable links std from the sysroot rlibs as well. Fat
 			// LTO would merge std into the crate's own object too, and the link
 			// then sees rust_eh_personality & co twice (adevice_fingerprint).
-			// Keep static binaries on thin LTO; see TransformRlibstoStaticlib.
-			if b, ok := ctx.RustModule().compiler.(binaryInterface); ok && b.staticallyLinked() {
+			// Likewise, rlibs must emit ThinLTO summaries (-C lto=thin) under
+			// rustc 1.96+ + -Z dylib-lto so downstream thin-LTO links
+			// (TransformRlibstoStaticlib / static binaries) do not SIGSEGV in
+			// llvm::thinLTOInternalizeModule; final bin/dylib/cdylib/staticlib
+			// links still perform full fat LTO (-C lto=fat) over those rlibs.
+			if ctx.RustModule().Rlib() {
+				ltoFlag = "-C lto=thin"
+			} else if b, ok := ctx.RustModule().compiler.(binaryInterface); ok && b.staticallyLinked() {
 				ltoFlag = "-C lto=thin"
 			}
 			flags.GlobalRustFlags = flags.GlobalRustFlags.AppendNoDeps(ltoFlag)
