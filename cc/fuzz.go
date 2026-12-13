@@ -32,8 +32,8 @@ import (
 
 func init() {
 	android.RegisterModuleType("cc_fuzz", LibFuzzFactory)
-	android.RegisterParallelSingletonType("cc_fuzz_packaging", fuzzPackagingFactory)
-	android.RegisterParallelSingletonType("cc_fuzz_presubmit_packaging", fuzzPackagingFactoryPresubmit)
+	android.RegisterParallelSingletonType("cc_fuzz_packaging", fuzzPackagingFactory).AddToolDeps("soong_zip", "merge_zips")
+	android.RegisterParallelSingletonType("cc_fuzz_presubmit_packaging", fuzzPackagingFactoryPresubmit).AddToolDeps("soong_zip", "merge_zips")
 }
 
 type FuzzProperties struct {
@@ -46,12 +46,12 @@ type fuzzer struct {
 
 func (fuzzer *fuzzer) flags(ctx ModuleContext, flags Flags) Flags {
 	if fuzzer.Properties.FuzzFramework == fuzz.AFL {
-		flags.Local.CFlags = append(flags.Local.CFlags, []string{
+		flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps(
 			"-fsanitize-coverage=trace-pc-guard",
 			"-Wno-unused-result",
 			"-Wno-unused-parameter",
 			"-Wno-unused-function",
-		}...)
+		)
 	}
 
 	return flags
@@ -149,9 +149,9 @@ func LibFuzzFactory() android.Module {
 type fuzzBinary struct {
 	*binaryDecorator
 	*baseCompiler
-	fuzzPackagedModule  fuzz.FuzzPackagedModule
-	sharedLibraries     InstallPairs
-	data                []android.DataPath
+	fuzzPackagedModule fuzz.FuzzPackagedModule
+	sharedLibraries    InstallPairs
+	data               []android.DataPath
 }
 
 func (fuzz *fuzzBinary) fuzzBinary() bool {
@@ -170,6 +170,10 @@ func (fuzz *fuzzBinary) linkerInit(ctx BaseModuleContext) {
 }
 
 func (fuzzBin *fuzzBinary) linkerDeps(ctx DepsContext, deps Deps) Deps {
+	if len(fuzzBin.fuzzPackagedModule.FuzzProperties.Corpus_zip) > 0 {
+		ctx.AddHostToolDependencies("zipsync")
+	}
+
 	if ctx.Config().Getenv("FUZZ_FRAMEWORK") == "AFL" {
 		deps.HeaderLibs = append(deps.HeaderLibs, "libafl_headers")
 	} else {
@@ -204,16 +208,16 @@ func (fuzz *fuzzBinary) linkerFlags(ctx ModuleContext, flags Flags) Flags {
 	// RunPaths on devices isn't instantiated by the base linker. `../lib` for
 	// installed fuzz targets (both host and device), and `./lib` for fuzz
 	// target packages.
-	flags.Local.LdFlags = append(flags.Local.LdFlags, `-Wl,-rpath,\$$ORIGIN/`+subdir)
+	flags.Local.LdFlags = flags.Local.LdFlags.AppendNoDeps(`-Wl,-rpath,\$$ORIGIN/` + subdir)
 
 	// When running on device, fuzz targets with vendor: true set will be in
 	// fuzzer_name/vendor/fuzzer_name (note the extra 'vendor' and thus need to
 	// link with libraries in ../../lib/. Non-vendor binaries only need to look
 	// one level up, in ../lib/.
 	if ctx.inVendor() {
-		flags.Local.LdFlags = append(flags.Local.LdFlags, `-Wl,-rpath,\$$ORIGIN/../../`+subdir)
+		flags.Local.LdFlags = flags.Local.LdFlags.AppendNoDeps(`-Wl,-rpath,\$$ORIGIN/../../` + subdir)
 	} else {
-		flags.Local.LdFlags = append(flags.Local.LdFlags, `-Wl,-rpath,\$$ORIGIN/../`+subdir)
+		flags.Local.LdFlags = flags.Local.LdFlags.AppendNoDeps(`-Wl,-rpath,\$$ORIGIN/../` + subdir)
 	}
 
 	return flags
@@ -300,15 +304,9 @@ func isValidFuzzSharedDependency(ctx android.ModuleContext, dependency android.M
 }
 
 func (fuzzBin *fuzzBinary) install(ctx ModuleContext, file android.Path) {
-	installBase := "fuzz"
-
-	fuzzBin.binaryDecorator.baseInstaller.dir = filepath.Join(
-		installBase, ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
-	fuzzBin.binaryDecorator.baseInstaller.dir64 = filepath.Join(
-		installBase, ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
-	fuzzBin.binaryDecorator.baseInstaller.install(ctx, file)
-
 	fuzzBin.fuzzPackagedModule = PackageFuzzModule(ctx, fuzzBin.fuzzPackagedModule)
+
+	installBase := "fuzz"
 
 	// Grab the list of required shared libraries.
 	fuzzBin.sharedLibraries, _ = CollectAllSharedDependencies(ctx)
@@ -319,37 +317,58 @@ func (fuzzBin *fuzzBinary) install(ctx ModuleContext, file android.Path) {
 			sharedLib.Dst,
 		)
 	}
+
+	for _, d := range fuzzBin.fuzzPackagedModule.Corpus {
+		fuzzBin.data = append(fuzzBin.data, android.DataPath{SrcPath: d, RelativeInstallPath: "corpus", WithoutRel: true})
+	}
+
+	for _, d := range fuzzBin.fuzzPackagedModule.Data {
+		fuzzBin.data = append(fuzzBin.data, android.DataPath{SrcPath: d, RelativeInstallPath: "data"})
+	}
+
+	if d := fuzzBin.fuzzPackagedModule.Dictionary; d != nil {
+		fuzzBin.data = append(fuzzBin.data, android.DataPath{SrcPath: d, WithoutRel: true})
+	}
+
+	if d := fuzzBin.fuzzPackagedModule.Config; d != nil {
+		fuzzBin.data = append(fuzzBin.data, android.DataPath{SrcPath: d, WithoutRel: true})
+	}
+
+	fuzzBin.binaryDecorator.baseInstaller.dir = filepath.Join(
+		installBase, ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
+	fuzzBin.binaryDecorator.baseInstaller.dir64 = filepath.Join(
+		installBase, ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
+
+	if len(fuzzBin.fuzzPackagedModule.Corpus_zip) > 0 {
+		corpusInstallPath := fuzzBin.binaryDecorator.baseInstaller.installDir(ctx).Join(ctx, "corpus")
+		for _, zip := range fuzzBin.fuzzPackagedModule.Corpus_zip {
+			sanitizedZipPath := strings.ReplaceAll(zip.String(), "/", "_")
+			dummyFile := android.PathForModuleOut(ctx, "corpus_zip_unpacked_"+sanitizedZipPath+".stamp")
+			android.WriteFileRule(ctx, dummyFile, "dummy")
+			installedZipMarker := ctx.InstallFileWithExtraFilesZip(corpusInstallPath, dummyFile.Base(), dummyFile, zip)
+			fuzzBin.binaryDecorator.baseInstaller.installDeps = append(
+				fuzzBin.binaryDecorator.baseInstaller.installDeps,
+				installedZipMarker,
+			)
+		}
+	}
+
+	fuzzBin.binaryDecorator.baseInstaller.installTestData(ctx, fuzzBin.data)
+	fuzzBin.binaryDecorator.baseInstaller.install(ctx, file)
 }
 
 func PackageFuzzModule(ctx android.ModuleContext, fuzzPackagedModule fuzz.FuzzPackagedModule) fuzz.FuzzPackagedModule {
 	fuzzPackagedModule.Corpus = android.PathsForModuleSrc(ctx, fuzzPackagedModule.FuzzProperties.Corpus)
 	fuzzPackagedModule.Corpus = append(fuzzPackagedModule.Corpus, android.PathsForModuleSrc(ctx, fuzzPackagedModule.FuzzProperties.Device_common_corpus)...)
-	intermediateDir := android.PathForModuleOut(ctx, "corpus")
 
-	// Create one rule per file to avoid MAX_ARG_STRLEN hardlimit.
-	for _, entry := range fuzzPackagedModule.Corpus {
-		ctx.Build(pctx, android.BuildParams{
-			Rule:   android.CpRule,
-			Output: intermediateDir.Join(ctx, entry.Base()),
-			Input:  entry,
-		})
+	if len(fuzzPackagedModule.FuzzProperties.Corpus_zip) > 0 {
+		corpusZips := android.PathsForModuleSrc(ctx, fuzzPackagedModule.FuzzProperties.Corpus_zip)
+		fuzzPackagedModule.Corpus_zip = append(fuzzPackagedModule.Corpus_zip, corpusZips...)
 	}
-	fuzzPackagedModule.CorpusIntermediateDir = intermediateDir
 
 	fuzzPackagedModule.Data = android.PathsForModuleSrc(ctx, fuzzPackagedModule.FuzzProperties.Data)
 	fuzzPackagedModule.Data = append(fuzzPackagedModule.Data, android.PathsForModuleSrc(ctx, fuzzPackagedModule.FuzzProperties.Device_common_data)...)
 	fuzzPackagedModule.Data = append(fuzzPackagedModule.Data, android.PathsForModuleSrc(ctx, fuzzPackagedModule.FuzzProperties.Device_first_data)...)
-	intermediateDir = android.PathForModuleOut(ctx, "data")
-
-	// Create one rule per file to avoid MAX_ARG_STRLEN hardlimit.
-	for _, entry := range fuzzPackagedModule.Data {
-		ctx.Build(pctx, android.BuildParams{
-			Rule:   android.CpRule,
-			Output: intermediateDir.Join(ctx, entry.Rel()),
-			Input:  entry,
-		})
-	}
-	fuzzPackagedModule.DataIntermediateDir = intermediateDir
 	fuzzPackagedModule.Data = append(fuzzPackagedModule.Data, android.PathsForModuleSrc(ctx, fuzzPackagedModule.FuzzProperties.Host_common_data)...)
 
 	if fuzzPackagedModule.FuzzProperties.Dictionary != nil {
@@ -496,7 +515,7 @@ func (s *ccRustFuzzPackager) GenerateBuildActions(ctx android.SingletonContext) 
 		archOs := fuzz.ArchOs{HostOrTarget: hostOrTargetString, Arch: archString, Dir: archDir.String()}
 
 		var files []fuzz.FileToZip
-		builder := android.NewRuleBuilder(pctx, ctx).SandboxDisabled()
+		builder := android.NewRuleBuilder(pctx, ctx)
 
 		// Package the corpus, data, dict and config into a zipfile.
 		files = s.PackageArtifacts(ctx, module, &fuzzInfo, archDir, builder)

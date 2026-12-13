@@ -54,6 +54,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 					name: "foo",
 					installable: true,
 					srcs: ["a.java"],
+					sdk_version: "current",
 				}`,
 			enabled: true,
 		},
@@ -98,6 +99,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 				java_library {
 					name: "foo",
 					installable: true,
+					sdk_version: "current",
 				}`,
 			enabled: false,
 		},
@@ -107,6 +109,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 				java_library {
 					name: "foo",
 					srcs: ["a.java"],
+					sdk_version: "current",
 				}`,
 			enabled: false,
 		},
@@ -144,6 +147,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 					name: "foo",
 					srcs: ["a.java"],
 					compile_dex: true,
+					sdk_version: "current",
 				}`,
 			enabled: false,
 		},
@@ -164,6 +168,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 					installable: true,
 					srcs: ["a.java"],
 					apex_available: ["com.android.apex1"],
+					sdk_version: "current",
 				}`,
 			apexVariant: true,
 			enabled:     false,
@@ -176,6 +181,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 					installable: true,
 					srcs: ["a.java"],
 					apex_available: ["com.android.apex1"],
+					sdk_version: "current",
 				}`,
 			moduleName:  "service-foo",
 			apexVariant: true,
@@ -189,6 +195,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 					installable: true,
 					srcs: ["a.java"],
 					apex_available: ["com.android.apex1"],
+					sdk_version: "current",
 				}`,
 			moduleName:  "prebuilt_service-foo",
 			apexVariant: true,
@@ -202,6 +209,7 @@ func TestDexpreoptEnabled(t *testing.T) {
 					installable: true,
 					srcs: ["a.java"],
 					apex_available: ["com.android.apex1"],
+					sdk_version: "current",
 				}`,
 			moduleName:  "service-foo",
 			apexVariant: false,
@@ -285,8 +293,7 @@ func TestDex2oatToolDeps(t *testing.T) {
 						name: "myjavalib",
 					}
 				`, sourceEnabled, prebuiltEnabled, prebuiltPreferred))
-			pathContext := android.PathContextForTesting(result.Config)
-			dex2oatPath := dexpreopt.GetCachedGlobalSoongConfig(pathContext).Dex2oat
+			dex2oatPath := dexpreopt.GetGlobalSoongConfigFromModules(result.TestContext).Dex2oat
 			android.AssertStringEquals(t, "Testing "+name, expectedDex2oatPath, android.NormalizePathForTesting(dex2oatPath))
 		})
 	}
@@ -314,6 +321,7 @@ func TestApexSystemServerDexpreoptInstalls(t *testing.T) {
 			installable: true,
 			srcs: ["a.java"],
 			apex_available: ["com.android.apex1"],
+			sdk_version: "current",
 		}`)
 	ctx := result.TestContext
 	module := ctx.ModuleForTests(t, "service-foo", "android_common_apex1000")
@@ -355,6 +363,7 @@ func TestApexSystemServerDexpreoptInstalls(t *testing.T) {
 			name: "foo",
 			installable: true,
 			srcs: ["a.java"],
+			sdk_version: "current",
 		}`)
 	ctx = result.TestContext
 	module = ctx.ModuleForTests(t, "foo", "android_common")
@@ -382,6 +391,7 @@ func TestGenerateProfileEvenIfDexpreoptIsDisabled(t *testing.T) {
 				profile: "art-profile",
 			},
 			srcs: ["a.java"],
+			sdk_version: "current",
 		}`)
 
 	ctx := result.TestContext
@@ -431,4 +441,105 @@ func TestAssumeValueFlags(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSystemServerJarViolatingPartitions(t *testing.T) {
+	t.Parallel()
+	bp := `
+		java_library {
+			name: "bar",
+			srcs: ["b.java"],
+			sdk_version: "current",
+			product_specific: true,
+			installable: true,
+		}
+
+		dexpreopt_systemserver_check {
+			name: "dexpreopt_systemserver_check",
+		}
+	`
+	errorHandler := android.FixtureExpectsAtLeastOneErrorMatchingPattern(`System server jar "bar" cannot be in non-system partition "product"`)
+	android.GroupFixturePreparers(
+		prepareForJavaTest,
+		android.FixtureRegisterWithContext(RegisterDexpreoptCheckBuildComponents),
+		dexpreopt.FixtureSetSystemServerJars("platform:bar"),
+	).ExtendWithErrorHandler(errorHandler).RunTestWithBp(t, bp)
+}
+
+func TestSystemServerAndroidLibraryDependencyViolatingPartitions_Transitive(t *testing.T) {
+	t.Parallel()
+	bp := `
+		android_library {
+			name: "foo",
+			srcs: ["a.java"],
+			sdk_version: "current",
+			libs: ["bar"],
+			installable: true,
+		}
+
+		java_library {
+			name: "bar",
+			srcs: ["b.java"],
+			sdk_version: "current",
+			libs: ["baz"],
+			installable: true,
+		}
+
+		java_library {
+			name: "baz",
+			srcs: ["c.java"],
+			sdk_version: "current",
+			product_specific: true,
+			installable: true,
+		}
+
+		dexpreopt_systemserver_check {
+			name: "dexpreopt_systemserver_check",
+		}
+	`
+	errorHandler := android.FixtureExpectsAtLeastOneErrorMatchingPattern(`System server jar "foo" cannot depend on library "baz" in non-system partition "product"`)
+	android.GroupFixturePreparers(
+		prepareForJavaTest,
+		android.FixtureRegisterWithContext(RegisterDexpreoptCheckBuildComponents),
+		dexpreopt.FixtureSetSystemServerJars("platform:foo"),
+	).ExtendWithErrorHandler(errorHandler).RunTestWithBp(t, bp)
+}
+
+func TestSystemServerJavaLibraryDependencyViolatingPartitions_Transitive(t *testing.T) {
+	t.Parallel()
+	bp := `
+		java_library {
+			name: "foo",
+			srcs: ["a.java"],
+			sdk_version: "current",
+			libs: ["bar"],
+			installable: true,
+		}
+
+		java_library {
+			name: "bar",
+			srcs: ["b.java"],
+			sdk_version: "current",
+			libs: ["baz"],
+			installable: true,
+		}
+
+		java_library {
+			name: "baz",
+			srcs: ["c.java"],
+			sdk_version: "current",
+			product_specific: true,
+			installable: true,
+		}
+
+		dexpreopt_systemserver_check {
+			name: "dexpreopt_systemserver_check",
+		}
+	`
+	errorHandler := android.FixtureExpectsAtLeastOneErrorMatchingPattern(`System server jar "foo" cannot depend on library "baz" in non-system partition "product"`)
+	android.GroupFixturePreparers(
+		prepareForJavaTest,
+		android.FixtureRegisterWithContext(RegisterDexpreoptCheckBuildComponents),
+		dexpreopt.FixtureSetSystemServerJars("platform:foo"),
+	).ExtendWithErrorHandler(errorHandler).RunTestWithBp(t, bp)
 }

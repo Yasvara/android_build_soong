@@ -13,7 +13,7 @@
 // limitations under the License.
 package cc
 
-// This file defines snapshot prebuilt modules, e.g. vendor snapshot , ramdisk snapshot and recovery snapshot. Such
+// This file defines snapshot prebuilt modules, e.g. vendor snapshot and recovery snapshot. Such
 // snapshot modules will override original source modules with setting BOARD_VNDK_VERSION, with
 // snapshot mutators and snapshot information maps which are also defined in this file.
 

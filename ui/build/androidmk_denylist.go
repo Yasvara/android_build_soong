@@ -23,8 +23,7 @@ import (
 var androidmk_denylist []string = []string{
 	"art/",
 	"bionic/",
-	// TODO(b/379468815) re-enable
-	// "bootable/",
+	"bootable/",
 	"build/",
 	"cts/",
 	"dalvik/",
@@ -35,8 +34,7 @@ var androidmk_denylist []string = []string{
 	"device/google/",
 	"device/google_car/",
 	"device/sample/",
-	// TODO(b/379468815) re-enable
-	// "external/",
+	"external/",
 	"frameworks/",
 	"hardware/google/",
 	"hardware/interfaces/",
@@ -54,11 +52,9 @@ var androidmk_denylist []string = []string{
 	"platform_testing/",
 	"prebuilts/",
 	"sdk/",
-	// TODO(b/379468815) re-enable
-	// "system/",
+	"system/",
 	"test/",
-	// TODO(b/379468815) re-enable
-	// "tools/",
+	"tools/",
 	"trusty/",
 	"toolchain/",
 }
@@ -108,6 +104,7 @@ func blockAndroidMks(ctx Context, androidMks []string) {
 
 var ignore_androidmks []string = []string{
 	// The Android.mk files in these directories are for NDK build system.
+	"cts/hostsidetests/appsecurity/test-apps/SplitApp/jni/",
 	"external/fmtlib/",
 	"external/google-breakpad/",
 	"external/googletest/",
@@ -116,6 +113,7 @@ var ignore_androidmks []string = []string{
 	"external/libvpx/",
 	"external/libwebm/",
 	"external/libwebsockets/",
+	"external/libyuv/",
 	"external/vulkan-validation-layers/",
 	"external/walt/",
 	"external/webp/",

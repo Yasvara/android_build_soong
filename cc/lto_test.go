@@ -95,7 +95,6 @@ func TestThinLtoDeps(t *testing.T) {
 }
 
 func TestThinLtoOnlyOnStaticDep(t *testing.T) {
-	t.Skip("Skipping due to b/308229434")
 	t.Parallel()
 	bp := `
 	cc_library_shared {
@@ -140,20 +139,20 @@ func TestThinLtoOnlyOnStaticDep(t *testing.T) {
 		t.Errorf("'root_no_lto' missing dependency on the lto_none variant of 'foo'")
 	}
 
-	// libFooCFlags := libFoo.Rule("cc").Args["cFlags"]
-	// if w := "-flto=thin -fsplit-lto-unit"; !strings.Contains(libFooCFlags, w) {
-	// 	t.Errorf("'foo' expected to have flags %q, but got %q", w, libFooCFlags)
-	// }
+	libFooCFlags := libFoo.Rule("cc").Args["cFlags"]
+	if w := "-flto=thin -fsplit-lto-unit"; !strings.Contains(libFooCFlags, w) {
+		t.Errorf("'foo' expected to have flags %q, but got %q", w, libFooCFlags)
+	}
 
 	libBaz := result.ModuleForTests(t, "baz", "android_arm64_armv8-a_static")
 	if !android.HasDirectDep(result, libFoo.Module(), libBaz.Module()) {
 		t.Errorf("'foo' missing dependency on the default variant of transitive dep 'baz'")
 	}
 
-	// libBazCFlags := libFoo.Rule("cc").Args["cFlags"]
-	// if w := "-flto=thin -fsplit-lto-unit"; !strings.Contains(libBazCFlags, w) {
-	// 	t.Errorf("'baz' expected to have flags %q, but got %q", w, libFooCFlags)
-	// }
+	libBazCFlags := libFoo.Rule("cc").Args["cFlags"]
+	if w := "-flto=thin -fsplit-lto-unit"; !strings.Contains(libBazCFlags, w) {
+		t.Errorf("'baz' expected to have flags %q, but got %q", w, libFooCFlags)
+	}
 }
 
 func TestLtoDisabledButEnabledForArch(t *testing.T) {

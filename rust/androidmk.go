@@ -65,6 +65,11 @@ func (mod *Module) PrepareAndroidMKProviderInfo(config android.Config) *android.
 	} else if mod.InProduct() {
 		info.PrimaryInfo.SetBool("LOCAL_IN_PRODUCT", true)
 	}
+
+	if mod.InOtaRecoveryRamdisk() {
+		info.PrimaryInfo.SubName += ".ota_recovery"
+	}
+
 	if mod.Properties.SdkAndPlatformVariantVisibleToMake {
 		// Add the unsuffixed name to SOONG_SDK_VARIANT_MODULES so that Make can rewrite
 		// dependencies to the .sdk suffix when building a module that uses the SDK.
@@ -209,27 +214,6 @@ func (compiler *baseCompiler) AndroidMk(ctx AndroidMkContext, ret *android.Andro
 
 func (fuzz *fuzzDecorator) AndroidMk(ctx AndroidMkContext, ret *android.AndroidMkInfo) {
 	ctx.SubAndroidMk(ret, fuzz.binaryDecorator)
-
-	var fuzzFiles []string
-	for _, d := range fuzz.fuzzPackagedModule.Corpus {
-		fuzzFiles = append(fuzzFiles,
-			filepath.Dir(fuzz.fuzzPackagedModule.CorpusIntermediateDir.String())+":corpus/"+d.Base())
-	}
-
-	for _, d := range fuzz.fuzzPackagedModule.Data {
-		fuzzFiles = append(fuzzFiles,
-			filepath.Dir(fuzz.fuzzPackagedModule.DataIntermediateDir.String())+":data/"+d.Rel())
-	}
-
-	if fuzz.fuzzPackagedModule.Dictionary != nil {
-		fuzzFiles = append(fuzzFiles,
-			filepath.Dir(fuzz.fuzzPackagedModule.Dictionary.String())+":"+fuzz.fuzzPackagedModule.Dictionary.Base())
-	}
-
-	if fuzz.fuzzPackagedModule.Config != nil {
-		fuzzFiles = append(fuzzFiles,
-			filepath.Dir(fuzz.fuzzPackagedModule.Config.String())+":config.json")
-	}
 
 	ret.SetBool("LOCAL_IS_FUZZ_TARGET", true)
 }

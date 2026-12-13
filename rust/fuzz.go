@@ -15,12 +15,12 @@
 package rust
 
 import (
-	"path/filepath"
-
 	"android/soong/android"
 	"android/soong/cc"
 	"android/soong/fuzz"
 	"android/soong/rust/config"
+	"path/filepath"
+	"strings"
 )
 
 func init() {
@@ -126,16 +126,13 @@ func (fuzzer *fuzzDecorator) stdLinkage(device bool) StdLinkage {
 }
 
 func (fuzzer *fuzzDecorator) autoDep(ctx android.BottomUpMutatorContext) autoDep {
+	if len(fuzzer.fuzzPackagedModule.FuzzProperties.Corpus_zip) > 0 {
+		ctx.AddHostToolDependencies("zipsync")
+	}
 	return rlibAutoDep
 }
 
 func (fuzz *fuzzDecorator) install(ctx ModuleContext) {
-	fuzz.binaryDecorator.baseCompiler.dir = filepath.Join(
-		"fuzz", ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
-	fuzz.binaryDecorator.baseCompiler.dir64 = filepath.Join(
-		"fuzz", ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
-	fuzz.binaryDecorator.baseCompiler.install(ctx)
-
 	fuzz.fuzzPackagedModule = cc.PackageFuzzModule(ctx, fuzz.fuzzPackagedModule)
 
 	// Grab the list of required shared libraries.
@@ -147,4 +144,44 @@ func (fuzz *fuzzDecorator) install(ctx ModuleContext) {
 			sharedLib.Dst,
 		)
 	}
+
+	var fuzzData []android.DataPath
+	for _, d := range fuzz.fuzzPackagedModule.Corpus {
+		fuzzData = append(fuzzData, android.DataPath{SrcPath: d, RelativeInstallPath: "corpus", WithoutRel: true})
+	}
+
+	for _, d := range fuzz.fuzzPackagedModule.Data {
+		fuzzData = append(fuzzData, android.DataPath{SrcPath: d, RelativeInstallPath: "data"})
+	}
+
+	if d := fuzz.fuzzPackagedModule.Dictionary; d != nil {
+		fuzzData = append(fuzzData, android.DataPath{SrcPath: d, WithoutRel: true})
+	}
+
+	if d := fuzz.fuzzPackagedModule.Config; d != nil {
+		fuzzData = append(fuzzData, android.DataPath{SrcPath: d, WithoutRel: true})
+	}
+
+	fuzz.dir = filepath.Join(
+		"fuzz", ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
+	fuzz.dir64 = filepath.Join(
+		"fuzz", ctx.Target().Arch.ArchType.String(), ctx.ModuleName())
+
+	if len(fuzz.fuzzPackagedModule.Corpus_zip) > 0 {
+		corpusInstallPath := fuzz.installDir(ctx).Join(ctx, "corpus")
+		for _, zip := range fuzz.fuzzPackagedModule.Corpus_zip {
+			sanitizedZipPath := strings.ReplaceAll(zip.String(), "/", "_")
+			dummyFile := android.PathForModuleOut(ctx, "corpus_zip_unpacked_"+sanitizedZipPath+".stamp")
+			android.WriteFileRule(ctx, dummyFile, "dummy")
+			installedZipMarker := ctx.InstallFileWithExtraFilesZip(corpusInstallPath, dummyFile.Base(), dummyFile, zip)
+			fuzz.installDeps = append(
+				fuzz.installDeps,
+				installedZipMarker,
+			)
+		}
+	}
+	fuzz.installTestData(ctx, fuzzData)
+
+	fuzz.baseCompiler.install(ctx)
+
 }

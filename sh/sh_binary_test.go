@@ -17,7 +17,7 @@ func TestMain(m *testing.M) {
 }
 
 var prepareForShTest = android.GroupFixturePreparers(
-	cc.PrepareForTestWithCcBuildComponents,
+	cc.PrepareForTestWithCcDefaultModules,
 	java.PrepareForTestWithJavaDefaultModules,
 	PrepareForTestWithShBuildComponents,
 	android.FixtureMergeMockFs(android.MockFS{
@@ -39,8 +39,6 @@ var prepareForShTest = android.GroupFixturePreparers(
 //
 // deprecated
 func testShBinary(t *testing.T, bp string) (*android.TestContext, android.Config) {
-	bp = bp + cc.GatherRequiredDepsForTest(android.Android)
-
 	result := prepareForShTest.RunTestWithBp(t, bp)
 
 	return result.TestContext, result.Config
@@ -135,7 +133,7 @@ func TestShTest_dataModules(t *testing.T) {
 		if arch == "darwin_x86_64" {
 			libExt = ".dylib"
 		}
-		relocated := variant.Output("relocated/lib64/libbar" + libExt)
+		relocated := variant.Output(filepath.Join("out/soong/.intermediates/foo", arch, "relocated/lib64/libbar"+libExt))
 		expectedInput := "out/soong/.intermediates/libbar/" + arch + "_shared/libbar" + libExt
 		android.AssertPathRelativeToTopEquals(t, "relocation input", expectedInput, relocated.Input)
 

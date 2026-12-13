@@ -70,7 +70,6 @@ var allowedPluginsByName = map[string]bool{
 	"vintf-compatibility-matrix-soong-rules": true,
 	"xsdc-soong-rules":                       true,
 	"xtensa":                                 true,
-	"vndfuzztest":                            true,
 }
 
 var internalPluginsPaths = []string{

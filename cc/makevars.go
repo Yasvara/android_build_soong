@@ -17,7 +17,6 @@ package cc
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -72,8 +71,6 @@ func (c *notOnHostContext) Host() bool {
 }
 
 func makeVarsProvider(ctx android.MakeVarsContext) {
-	sdclangMakeVars(ctx)
-
 	ctx.Strict("LLVM_PREBUILTS_VERSION", "${config.ClangVersion}")
 	ctx.Strict("LLVM_PREBUILTS_BASE", "${config.ClangBase}")
 	ctx.Strict("LLVM_PREBUILTS_PATH", "${config.ClangBin}")
@@ -125,11 +122,11 @@ func makeVarsProvider(ctx android.MakeVarsContext) {
 
 	ctx.Strict("HWADDRESS_SANITIZER_CONFIG_EXTRA_CFLAGS", strings.Join(hwasanCflags, " "))
 
-	ctx.Strict("CFI_EXTRA_CFLAGS", strings.Join(cfiCflags, " "))
+	ctx.Strict("CFI_EXTRA_CFLAGS", strings.Join(cfiCFlags(ctx).Flags, " "))
 	ctx.Strict("CFI_EXTRA_ASFLAGS", strings.Join(cfiAsflags, " "))
 	ctx.Strict("CFI_EXTRA_LDFLAGS", strings.Join(cfiLdflags, " "))
 
-	ctx.Strict("INTEGER_OVERFLOW_EXTRA_CFLAGS", strings.Join(intOverflowCflags, " "))
+	ctx.Strict("INTEGER_OVERFLOW_EXTRA_CFLAGS", strings.Join(intOverflowCflags(ctx).Flags, " "))
 
 	ctx.Strict("DEFAULT_C_STD_VERSION", config.CStdVersion)
 	ctx.Strict("DEFAULT_CPP_STD_VERSION", config.CppStdVersion(ctx))
@@ -144,15 +141,15 @@ func makeVarsProvider(ctx android.MakeVarsContext) {
 	ctx.Strict("AIDL_CPP", "${aidlCmd}")
 	ctx.Strict("ALLOWED_MANUAL_INTERFACE_PATHS", strings.Join(allowedManualInterfacePaths, " "))
 
-	ctx.Strict("SOONG_STRIP_PATH", "${stripPath}")
+	stripPath, _, _, _ := soongStrip.GetValueAndDeps(ctx.Config())
+	createMiniDebugInfoPath, _, _, _ := createMiniDebugInfo.GetValueAndDeps(ctx.Config())
+	ctx.Strict("SOONG_STRIP_PATH", stripPath)
 	ctx.Strict("XZ", "${xzCmd}")
-	ctx.Strict("CREATE_MINIDEBUGINFO", "${createMiniDebugInfo}")
+	ctx.Strict("CREATE_MINIDEBUGINFO", createMiniDebugInfoPath)
 
-	includeFlags, err := ctx.Eval("${config.CommonGlobalIncludes}")
-	if err != nil {
-		panic(err)
-	}
-	includes, systemIncludes := splitSystemIncludes(ctx, includeFlags)
+	fakeCtx := &FakeToolchainFlagsContext{ctx}
+	includeFlags := config.CommonGlobalIncludes(fakeCtx)
+	includes, systemIncludes := splitSystemIncludes(ctx, strings.Join(includeFlags.Flags, " "))
 	ctx.StrictRaw("SRC_HEADERS", strings.Join(includes, " "))
 	ctx.StrictRaw("SRC_SYSTEM_HEADERS", strings.Join(systemIncludes, " "))
 
@@ -176,26 +173,15 @@ func makeVarsProvider(ctx android.MakeVarsContext) {
 }
 
 type FakeToolchainFlagsContext struct {
- android.MakeVarsContext
+	android.MakeVarsContext
 }
 
-func (f *FakeToolchainFlagsContext) CreateNinjaPhonyOnce(_ string, _ []string) android.Path {
-  // Don't do this. Makevars won't read the deps of the flags so it's not needed.
-  return android.PathForPhony(f, "FakeToolchainFlagsContextPhony")
+func (f *FakeToolchainFlagsContext) CreateNinjaPhonyOnce(_ android.CNPOArgs) android.Path {
+	// Don't do this. Makevars won't read the deps of the flags so it's not needed.
+	return android.PathForPhony(f, "FakeToolchainFlagsContextPhony")
 }
 
 var _ config.ToolchainFlagsContext = &FakeToolchainFlagsContext{}
-
-func sdclangMakeVars(ctx android.MakeVarsContext) {
- if config.ForceSDClangOff {
-  ctx.Strict("FORCE_SDCLANG_OFF", strconv.FormatBool(config.ForceSDClangOff))
- }
- if config.SDClang {
-  ctx.Strict("SDCLANG", strconv.FormatBool(config.SDClang))
- }
- ctx.Strict("SDCLANG_PATH", "${config.SDClangBin}")
- ctx.Strict("SDCLANG_COMMON_FLAGS", "${config.SDClangFlags}")
-}
 
 func makeVarsToolchain(ctx android.MakeVarsContext, secondPrefix string,
 	target android.Target) {
@@ -222,7 +208,10 @@ func makeVarsToolchain(ctx android.MakeVarsContext, secondPrefix string,
 		productExtraLdflags += "-static"
 	}
 
-	includeFlags, err := ctx.Eval(toolchain.IncludeFlags())
+	flagsCtx := &FakeToolchainFlagsContext{ctx}
+
+	flagsDeps := toolchain.IncludeFlags(flagsCtx)
+	includeFlags, err := ctx.Eval(strings.Join(flagsDeps.Flags, " "))
 	if err != nil {
 		panic(err)
 	}
@@ -247,26 +236,27 @@ func makeVarsToolchain(ctx android.MakeVarsContext, secondPrefix string,
 	clangPrefix := secondPrefix + "CLANG_" + typePrefix
 
 	ctx.Strict(clangPrefix+"TRIPLE", toolchain.ClangTriple())
-	ctx.Strict(clangPrefix+"GLOBAL_CFLAGS", strings.Join([]string{
-		toolchain.Cflags(),
-		"${config.CommonGlobalCflags}",
-		fmt.Sprintf("${config.%sGlobalCflags}", hod),
-		toolchain.ToolchainCflags(),
-		productExtraCflags,
-	}, " "))
-	ctx.Strict(clangPrefix+"GLOBAL_CPPFLAGS", strings.Join([]string{
-		"${config.CommonGlobalCppflags}",
-		fmt.Sprintf("${config.%sGlobalCppflags}", hod),
-		toolchain.Cppflags(),
-	}, " "))
-	ldFlags := toolchain.Ldflags(&FakeToolchainFlagsContext{ctx})
+	var allCflags []string
+	allCflags = append(allCflags, toolchain.Cflags(flagsCtx).Flags...)
+	allCflags = append(allCflags, "${config.CommonGlobalCflags}")
+	allCflags = append(allCflags, fmt.Sprintf("${config.%sGlobalCflags}", hod))
+	allCflags = append(allCflags, toolchain.ToolchainCflags().Flags...)
+	allCflags = append(allCflags, productExtraCflags)
+	ctx.Strict(clangPrefix+"GLOBAL_CFLAGS", strings.Join(allCflags, " "))
+
+	var allCppflags []string
+	allCppflags = append(allCppflags, "${config.CommonGlobalCppflags}")
+	allCppflags = append(allCppflags, fmt.Sprintf("${config.%sGlobalCppflags}", hod))
+	allCppflags = append(allCppflags, toolchain.Cppflags(flagsCtx).Flags...)
+	ctx.Strict(clangPrefix+"GLOBAL_CPPFLAGS", strings.Join(allCppflags, " "))
+	ldFlags := toolchain.Ldflags(flagsCtx)
 	toolchainLdFlags := toolchain.ToolchainLdflags()
-	ctx.Strict(clangPrefix+"GLOBAL_LDFLAGS", strings.Join([]string{
-		fmt.Sprintf("${config.%sGlobalLdflags}", hod),
-		ldFlags.Flags,
-		toolchainLdFlags.Flags,
-		productExtraLdflags,
-	}, " "))
+	var allLdFlags []string
+	allLdFlags = append(allLdFlags, fmt.Sprintf("${config.%sGlobalLdflags}", hod))
+	allLdFlags = append(allLdFlags, ldFlags.Flags...)
+	allLdFlags = append(allLdFlags, toolchainLdFlags.Flags...)
+	allLdFlags = append(allLdFlags, productExtraLdflags)
+	ctx.Strict(clangPrefix+"GLOBAL_LDFLAGS", strings.Join(allLdFlags, " "))
 
 	if target.Os.Class == android.Device {
 		for variable, value := range sanitizerVariables {
@@ -284,17 +274,10 @@ func makeVarsToolchain(ctx android.MakeVarsContext, secondPrefix string,
 		ctx.Strict(makePrefix+"OTOOL", "${config.MacToolPath}/otool")
 		ctx.Strict(makePrefix+"STRIP", "${config.MacStripPath}")
 	} else {
-		if config.SDClang {
-			ctx.Strict(makePrefix+"AR", "${config.SDClangBin}/llvm-ar")
-			ctx.Strict(makePrefix+"READELF", "${config.SDClangBin}/llvm-readelf")
-			ctx.Strict(makePrefix+"NM", "${config.SDClangBin}/llvm-nm")
-			ctx.Strict(makePrefix+"STRIP", "${config.SDClangBin}/llvm-strip")
-		} else {
-			ctx.Strict(makePrefix+"AR", "${config.ClangBin}/llvm-ar")
-			ctx.Strict(makePrefix+"READELF", "${config.ClangBin}/llvm-readelf")
-			ctx.Strict(makePrefix+"NM", "${config.ClangBin}/llvm-nm")
-			ctx.Strict(makePrefix+"STRIP", "${config.ClangBin}/llvm-strip")
-		}
+		ctx.Strict(makePrefix+"AR", "${config.ClangBin}/llvm-ar")
+		ctx.Strict(makePrefix+"READELF", "${config.ClangBin}/llvm-readelf")
+		ctx.Strict(makePrefix+"NM", "${config.ClangBin}/llvm-nm")
+		ctx.Strict(makePrefix+"STRIP", "${config.ClangBin}/llvm-strip")
 	}
 
 	if target.Os.Class == android.Device {

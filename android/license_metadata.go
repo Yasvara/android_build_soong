@@ -26,14 +26,13 @@ import (
 //go:generate go run ../../blueprint/gobtools/codegen
 
 var (
-	_ = pctx.HostBinToolVariable("licenseMetadataCmd", "build_license_metadata")
-
+	licenseMetadataCmd  = pctx.HostTool("build_license_metadata")
 	licenseMetadataRule = pctx.AndroidStaticRule("licenseMetadataRule", blueprint.RuleParams{
-		Command:         "${licenseMetadataCmd} -o $out @${out}.rsp",
-		CommandDeps:     []string{"${licenseMetadataCmd}"},
-		Rspfile:         "${out}.rsp",
-		RspfileContent:  "${args}",
-		SandboxDisabled: true,
+		Command2: blueprint.NewCommand(
+			licenseMetadataCmd, " -o $out @${out}.rsp",
+		),
+		Rspfile:        "${out}.rsp",
+		RspfileContent: "${args}",
 	}, "args")
 )
 
@@ -53,7 +52,14 @@ func buildLicenseMetadata(ctx *moduleContext, licenseMetadataFile WritablePath, 
 		outputFiles = PathsIfNonNil(outputFiles...)
 	}
 
-	isContainer := isContainerFromFileExtensions(ctx.installFiles, outputFiles)
+	// Only pass the last installed file to isContainerFromFileExtensions so a *.zip file in test data
+	// doesn't mark the whole module as a container.
+	var installFiles InstallPaths
+	if len(ctx.installFiles) > 0 {
+		installFiles = InstallPaths{ctx.installFiles[len(ctx.installFiles)-1]}
+	}
+
+	isContainer := isContainerFromFileExtensions(installFiles, outputFiles)
 
 	var allDepMetadataFiles Paths
 	var allDepMetadataArgs []string
@@ -73,6 +79,11 @@ func buildLicenseMetadata(ctx *moduleContext, licenseMetadataFile WritablePath, 
 		// The required dependencies just say modules A and B should be installed together.
 		// It doesn't mean that one is built using the other.
 		if ctx.OtherModuleDependencyTag(dep) == RequiredDepTag {
+			return
+		}
+		// Host tool dependencies are used in soong rule builders, and have not been tracked
+		// historically when building meta_lic.
+		if ctx.OtherModuleDependencyTag(dep) == HostToolDepTag {
 			return
 		}
 

@@ -53,9 +53,11 @@ var (
 			"-march=armv9-a+crypto+nosve+dotprod+fp16+i8mm",
 			"-Wno-error=pass-failed",
 		},
-		"armv9-2a": {"-march=armv9.2-a"},
-		"armv9-3a": {"-march=armv9.3-a"},
-		"armv9-4a": {"-march=armv9.4-a"},
+		"armv9-2a":                {"-march=armv9.2-a"},
+		"armv9-2a-sme2-nosve-sme": {"-march=armv9.2-a+sme2+nosve+sme"},
+		"armv9-3a":                {"-march=armv9.3-a"},
+		"armv9-3a-nomops":         {"-march=armv9.3-a+nomops"},
+		"armv9-4a":                {"-march=armv9.4-a"},
 	}
 
 	arm64ArchFeatureCflags = map[string][]string{
@@ -74,7 +76,7 @@ var (
 
 	arm64ArchFeatureLdflags = map[string][]string{
 		"branchprot": {
-			"-Wl,-z,bti-report=warning",
+			"-Wl,-z,bti-report=error",
 		},
 	}
 
@@ -131,6 +133,9 @@ var (
 		"exynos-m2": []string{
 			"-mcpu=exynos-m2",
 		},
+		"c1-pro": []string{
+			"-mcpu=c1-pro",
+		},
 	}
 )
 
@@ -163,6 +168,7 @@ func init() {
 	pctx.StaticVariable("Arm64KryoCflags", strings.Join(arm64CpuVariantCflags["kryo"], " "))
 	pctx.StaticVariable("Arm64ExynosM1Cflags", strings.Join(arm64CpuVariantCflags["exynos-m1"], " "))
 	pctx.StaticVariable("Arm64ExynosM2Cflags", strings.Join(arm64CpuVariantCflags["exynos-m2"], " "))
+	pctx.StaticVariable("Arm64C1ProCflags", strings.Join(arm64CpuVariantCflags["c1-pro"], " "))
 
 	pctx.StaticVariable("Arm64FixCortexA53Ldflags", "-Wl,--fix-cortex-a53-843419")
 }
@@ -180,6 +186,7 @@ var (
 		"kryo385":     "${config.Arm64CortexA53Cflags}",
 		"exynos-m1":   "${config.Arm64ExynosM1Cflags}",
 		"exynos-m2":   "${config.Arm64ExynosM2Cflags}",
+		"c1-pro":      "${config.Arm64C1ProCflags}",
 	}
 
 	arm64CpuVariantLdflags = map[string]string{
@@ -196,38 +203,44 @@ type toolchainArm64 struct {
 	toolchainBionic
 	toolchain64Bit
 
-	toolchainLdflags string
-	toolchainCflags  string
+	toolchainLdflags []string
+	toolchainCflags  []string
 }
 
 func (t *toolchainArm64) Name() string {
 	return "arm64"
 }
 
-func (t *toolchainArm64) IncludeFlags() string {
-	return ""
+func (t *toolchainArm64) IncludeFlags(ctx ToolchainFlagsContext) FlagsWithDeps {
+	return FlagsWithDeps{}
 }
 
 func (t *toolchainArm64) ClangTriple() string {
 	return "aarch64-linux-android"
 }
 
-func (t *toolchainArm64) Cflags() string {
-	return "${config.Arm64Cflags}"
+func (t *toolchainArm64) Cflags(ctx ToolchainFlagsContext) FlagsWithDeps {
+	return FlagsWithDeps{
+		Flags: []string{"${config.Arm64Cflags}"},
+	}
 }
 
-func (t *toolchainArm64) Cppflags() string {
-	return "${config.Arm64Cppflags}"
+func (t *toolchainArm64) Cppflags(ctx ToolchainFlagsContext) FlagsWithDeps {
+	return FlagsWithDeps{
+		Flags: []string{"${config.Arm64Cppflags}"},
+	}
 }
 
 func (t *toolchainArm64) Ldflags(ctx ToolchainFlagsContext) FlagsWithDeps {
 	return FlagsWithDeps{
-		Flags: "${config.Arm64Ldflags}",
+		Flags: []string{"${config.Arm64Ldflags}"},
 	}
 }
 
-func (t *toolchainArm64) ToolchainCflags() string {
-	return t.toolchainCflags
+func (t *toolchainArm64) ToolchainCflags() FlagsWithDeps {
+	return FlagsWithDeps{
+		Flags: t.toolchainCflags,
+	}
 }
 
 func (t *toolchainArm64) ToolchainLdflags() FlagsWithDeps {
@@ -248,7 +261,7 @@ func arm64ToolchainFactory(arch android.Arch) Toolchain {
 	}
 }
 
-func arm64ToolchainFlags(arch android.Arch) (string, string) {
+func arm64ToolchainFlags(arch android.Arch) ([]string, []string) {
 	// Error now rather than having a confusing Ninja error
 	if _, ok := arm64ArchVariantCflags[arch.ArchVariant]; !ok {
 		panic(fmt.Sprintf("Unknown ARM64 architecture version: %q", arch.ArchVariant))
@@ -267,7 +280,7 @@ func arm64ToolchainFlags(arch android.Arch) (string, string) {
 	for _, feature := range arm64Features(arch) {
 		extraLdflags = append(extraLdflags, arm64ArchFeatureLdflags[feature]...)
 	}
-	return strings.Join(toolchainCflags, " "), strings.Join(extraLdflags, " ")
+	return toolchainCflags, extraLdflags
 }
 
 // arm64Features drops branchprot (PAC/BTI) for cortex-a720 (onyx), whose speed-over-hardening

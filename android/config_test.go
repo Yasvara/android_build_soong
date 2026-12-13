@@ -15,6 +15,7 @@
 package android
 
 import (
+	"android/soong/shared"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -231,8 +232,9 @@ func (p partialCompileFlags) updateEnableIncJavac(value bool) partialCompileFlag
 
 func (p partialCompileFlags) updateEnableIncKotlin(value bool) partialCompileFlags {
 	p.Enable_inc_kotlin = value
-    return P
+	return p
 }
+
 func (p partialCompileFlags) updateEnableIncD8(value bool) partialCompileFlags {
 	p.Enable_inc_d8 = value
 	return p
@@ -269,11 +271,14 @@ func isSubsetOf(subname, supername string, sub, super partialCompileFlags) bool 
 
 func TestPartialCompile(t *testing.T) {
 	mockConfig := func(value string) *config {
+		// TestConfig("out", nil, "", nil)
 		c := &config{
-			env: map[string]string{
-				"SOONG_PARTIAL_COMPILE": value,
+			env: shared.EnvFileData{
+				IsTest: true,
+				Entries: map[string]string{
+					"SOONG_PARTIAL_COMPILE": value,
+				},
 			},
-			envDeps: &envDeps{},
 		}
 		return c
 	}
@@ -320,7 +325,7 @@ func TestPartialCompile(t *testing.T) {
 		{"false,+enable_inc_kotlin", true, falsePartialCompileFlags.updateEnableIncKotlin(true)},
 		{"false,-disable_inc_kotlin", true, falsePartialCompileFlags.updateEnableIncKotlin(true)},
 
-                // enable_inc_d8 can be specified with any of 3 options.
+		// enable_inc_d8 can be specified with any of 3 options.
 		{"false,-inc_d8", true, falsePartialCompileFlags.updateEnableIncD8(false)},
 		{"false,-enable_inc_d8", true, falsePartialCompileFlags.updateEnableIncD8(false)},
 		{"false,+disable_inc_d8", true, falsePartialCompileFlags.updateEnableIncD8(false)},

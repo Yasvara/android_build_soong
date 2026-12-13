@@ -15,9 +15,7 @@
 package cc
 
 import (
-	"android/soong/cc/config"
 	"fmt"
-	"strings"
 
 	"github.com/google/blueprint"
 	"github.com/google/blueprint/proptools"
@@ -88,8 +86,7 @@ func (lto *lto) begin(ctx BaseModuleContext) {
 	if ctx.Config().IsEnvTrue("DISABLE_LTO") {
 		ltoDefault = false
 	} else if lto.Never() {
-		// TODO(b/308229434) investigate root cause
-		// ltoDefault = false
+		ltoDefault = false
 	} else if ctx.Host() {
 		// Performance and binary size are less important for host binaries.
 		ltoDefault = false
@@ -121,6 +118,7 @@ func (lto *lto) flags(ctx ModuleContext, flags Flags) Flags {
 	if ctx.isCfi() || ctx.isFuzzer() {
 		return flags
 	}
+
 	if lto.Properties.LtoEnabled {
 		fullLTO := FullLTO(ctx.Config())
 		ltoMode := "-flto=thin"
@@ -128,16 +126,10 @@ func (lto *lto) flags(ctx ModuleContext, flags Flags) Flags {
 			ltoMode = "-flto=full"
 		}
 		ltoCFlags := []string{ltoMode, "-fsplit-lto-unit"}
-		if lto.ThinLTO() && flags.Sdclang && !strings.Contains(config.SDClangPath, "9.0") {
-			// TODO(b/129607781) sdclang does not currently support
-			// the "-fsplit-lto-unit" option
-			ltoCFlags = []string{ltoMode}
-		}
-
 		var ltoLdFlags []string
 
 		// Do not perform costly LTO optimizations for Eng builds.
-		if Bool(lto.Properties.Lto_O0) || ctx.optimizeForSize() || ctx.Config().Eng() {
+		if Bool(lto.Properties.Lto_O0) || ctx.Config().Eng() {
 			ltoLdFlags = append(ltoLdFlags, "-Wl,--lto-O0")
 		} else if ltoOLevel := ctx.Config().Getenv("LTO_O_LEVEL"); ltoOLevel != "" {
 			ltoLdFlags = append(ltoLdFlags, "-Wl,--lto-O"+ltoOLevel)
@@ -198,10 +190,8 @@ func (lto *lto) flags(ctx ModuleContext, flags Flags) Flags {
 			// Register allocation MLGO flags for ARM64.
 			// Combining with LFI fails with:
 			// ld.lld: error: Requested regalloc eviction advisor analysis could not be created. Using default
-			if ctx.Arch().ArchType == android.Arm64 {
-				// TODO: b/311889575 - 15701243645303822394 - Build Failure for libperfetto.so
-				// ltoCFlags = append(ltoCFlags, "-mllvm -regalloc-enable-advisor=release")
-				// ltoLdFlags = append(ltoLdFlags, "-Wl,-mllvm,-regalloc-enable-advisor=release")
+			if ctx.Arch().ArchType == android.Arm64 && !ctx.optimizeForSize() && !ctx.isLFIVariation() && toolchainSupportsMLGO(ctx) {
+				ltoLdFlags = append(ltoLdFlags, "-Wl,-mllvm,-regalloc-enable-advisor=release")
 			}
 			// Flags for training MLGO model.
 			if !fullLTO && ctx.Config().IsEnvTrue("THINLTO_EMIT_INDEXES_AND_IMPORTS") {
@@ -210,10 +200,10 @@ func (lto *lto) flags(ctx ModuleContext, flags Flags) Flags {
 			}
 		}
 
-		flags.Local.CFlags = append(flags.Local.CFlags, ltoCFlags...)
-		flags.Local.AsFlags = append(flags.Local.AsFlags, ltoCFlags...)
-		flags.Local.LdFlags = append(flags.Local.LdFlags, ltoCFlags...)
-		flags.Local.LdFlags = append(flags.Local.LdFlags, ltoLdFlags...)
+		flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps(ltoCFlags...)
+		flags.Local.AsFlags = flags.Local.AsFlags.AppendNoDeps(ltoCFlags...)
+		flags.Local.LdFlags = flags.Local.LdFlags.AppendNoDeps(ltoCFlags...)
+		flags.Local.LdFlags = flags.Local.LdFlags.AppendNoDeps(ltoLdFlags...)
 	}
 	return flags
 }
@@ -232,7 +222,7 @@ func ltoPropagateViaDepTag(tag blueprint.DependencyTag) bool {
 	if isLibTag {
 		return libTag.static()
 	} else {
-		return tag == objDepTag || tag == reuseObjTag || tag == staticVariantTag
+		return tag == objDepTag || tag == reuseObjTag || tag == staticVariantTag || tag == bundleDepTag
 	}
 }
 
@@ -278,7 +268,7 @@ func (l *ltoTransitionMutator) IncomingTransition(ctx android.IncomingTransition
 		if m.lto.Never() {
 			return ""
 		}
-		if ctx.Target().LFI && m.staticLibrary() {
+		if ctx.Target().LFI && (m.staticLibrary() || m.bundleStatic()) {
 			return ""
 		}
 		// Rewrite explicit variations back to the default variation if the default variation matches.

@@ -15,14 +15,7 @@
 package config
 
 import (
-	"encoding/json"
-	"encoding/xml"
-	"fmt"
-	"io/ioutil"
-	"os"
-
-	//"path"
-	//"path/filepath"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -31,11 +24,6 @@ import (
 	"android/soong/android"
 	"android/soong/remoteexec"
 )
-
-type QiifaAbiLibs struct {
-	XMLName xml.Name `xml:"abilibs"`
-	Library []string `xml:"library"`
-}
 
 var (
 	pctx = android.NewPackageContext("android/soong/cc/config")
@@ -144,11 +132,6 @@ var (
 		// Emit debugging data in a modern format (DWARF v5).
 		"-fdebug-default-version=5",
 
-		// TODO(b/207393703): delete this line after failures resolved
-		// Workaround for ccache with clang.
-		// See http://petereisentraut.blogspot.com/2011/05/ccache-and-clang.html.
-		"-Wno-unused-command-line-argument",
-
 		// Force clang to always output color diagnostics. Ninja will strip the ANSI
 		// color codes if it is not running in a terminal.
 		"-fcolor-diagnostics",
@@ -170,6 +153,9 @@ var (
 
 		// Using simple template names reduces the size of debug builds.
 		"-gsimple-template-names",
+
+		// Use zstd to compress debug data.
+		"-gz=zstd",
 
 		// Make paths in deps files relative.
 		"-no-canonical-prefixes",
@@ -207,13 +193,12 @@ var (
 		"-Werror=address",
 		// Detects stuff like 'x++ = x++ * x++;', which has undefined effects.
 		"-Werror=sequence-point",
-		"-nostdlibinc",
 	}
 
 	commonGlobalLdflags = []string{
 		"-fuse-ld=lld",
 		"-Wl,--icf=safe",
-		"-Xclang -opaque-pointers",
+		"-Wl,--no-demangle",
 	}
 
 	deviceGlobalCppflags = []string{
@@ -230,10 +215,9 @@ var (
 		"-Wl,--no-undefined-version",
 		// TODO: Eventually we should link against a libunwind.a with hidden symbols, and then these
 		// --exclude-libs arguments can be removed.
-		"-Wl,--exclude-libs,libgcc.a",
-		"-Wl,--exclude-libs,libgcc_stripped.a",
 		"-Wl,--exclude-libs,libunwind_llvm.a",
 		"-Wl,--exclude-libs,libunwind.a",
+		"-Wl,--compress-debug-sections=zstd",
 	}, commonGlobalLdflags)
 
 	hostGlobalCflags = []string{}
@@ -282,9 +266,7 @@ var (
 		// the format string. Such calls usually print stack garbage and may crash.
 		"-Werror=format-insufficient-args",
 		// Detects some buffer overflow bugs involving C standard library functions.
-		// SDClang does not support -Werror=fortify-source.
-		// TODO: b/142476859
-		//"-Werror=fortify-source",
+		"-Werror=fortify-source",
 		// Detects assignments between function pointers of incompatible types,
 		// which are allowed by the standard, but are almost always bugs with
 		// memory corruption potential.
@@ -336,7 +318,8 @@ var (
 		// New warnings to be fixed after clang-r522817
 		"-Wno-error=invalid-offsetof",
 		// New warnings to be fixed after clang-r563880
-		"-Wno-nontrivial-memcall",
+		// Temporarily force no-error for this as part of suppression for b/477268523
+		"-Wno-error=nontrivial-memcall",
 		"-Wno-invalid-specialization",
 		// New warnings to be fixed after clang-r574158
 		"-Wno-unterminated-string-initialization",
@@ -353,63 +336,6 @@ var (
 		"-Wno-incompatible-pointer-types", // http://b/490481169
 		"-Wno-c2y-extensions",             // http://b/493691159
 
-		//Android T Vendor Compilation
-		"-Wno-reorder-init-list",
-		"-Wno-implicit-fallthrough",
-		"-Wno-c99-designator",
-		"-Wno-implicit-int-float-conversion",
-		"-Wno-int-in-bool-context",
-		"-Wno-alloca",
-		"-Wno-dangling-gsl",
-		"-Wno-pointer-compare",
-		"-Wno-final-dtor-non-final-class",
-		"-Wno-incomplete-setjmp-declaration",
-		"-Wno-sizeof-array-div",
-		"-Wno-xor-used-as-pow",
-		//"-fsplit-lto-unit",
-		"-Wno-c++17-extensions",
-		"-flax-vector-conversions=all",
-		"-Wno-tautological-overlap-compare",
-		"-Wno-range-loop-analysis",
-		"-Wno-invalid-partial-specialization",
-		"-Wno-deprecated-copy",
-		"-Wno-misleading-indentation",
-		"-Wno-zero-as-null-pointer-constant",
-		"-Wno-deprecated-enum-enum-conversion",
-		"-Wno-deprecated-anon-enum-enum-conversion",
-		"-Wno-bool-operation",
-		"-Wno-unused-comparison",
-		"-Wno-string-compare",
-		"-Wno-wrong-info",
-		"-Wno-unsequenced",
-		"-Wno-unknown-warning-option",
-		"-Wno-unused-variable",
-		"-Wno-unused-value",
-		"-Wno-unused-parameter",
-		"-Wno-non-c-typedef-for-linkage",
-		"-Wno-typedef-redefinition",
-		"-Wno-format",
-		"-Wno-void-pointer-to-int-cast",
-		"-Wno-pointer-to-int-cast",
-		"-Wno-string-concatenation",
-		"-Wno-void-pointer-to-enum-cast",
-		"-Wno-incompatible-pointer-types",
-		"-Wno-format-invalid-specifier-fcommon",
-		" -Wno-self-assign",
-		"-Wno-format",
-		"-Wno-unused-label",
-		"-Wno-pointer-sign",
-		"-Wno-writable-strings",
-		"-Wno-missing-declarations",
-		"-Wno-reorder-ctor",
-		"-Wno-unused-function",
-
-		// Irrelevant on Android because _we_ don't use exceptions, but causes
-		// lots of build noise because libcxx/libcxxabi do. This can probably
-		// go away when we're on a new enough libc++, but has to be global
-		// until then because it causes warnings in the _callers_, not the
-		// project itself.
-		"-Wno-deprecated-dynamic-exception-spec",
 		// Allow using VLA CXX extension.
 		"-Wno-vla-cxx-extension",
 		"-Wno-cast-function-type-mismatch",
@@ -499,21 +425,14 @@ var (
 	}
 
 	CStdVersion               = "gnu23"
-	CppDefaultStdVersion      = "gnu++20"
+	CppDefaultStdVersion      = "gnu++23"
 	ExperimentalCStdVersion   = "gnu2y"
-	ExperimentalCppStdVersion = "gnu++2b"
-
-	SDClang         = false
-	SDClangPath     = ""
-	ForceSDClangOff = false
+	ExperimentalCppStdVersion = "gnu++2c"
 
 	// prebuilts/clang default settings.
 	ClangDefaultBase = "prebuilts/clang/host"
 	// The Clang version used in the trunk branch.
 	// NOTE: This is deprecated and will be removed in a future version, use the getter function instead.
-	// NOTE: legacy 4.9 device bring-up: default to clang-r596125 (newest in the
-	// trimmed prebuilt set). LOS 24 default r584948b is not downloaded, and
-	// r563880 (clang 21.0.0) rejects LOS 24 warning flags.
 	ClangDefaultVersion = "clang-r596125"
 
 	RsGlobalIncludes = []string{
@@ -526,7 +445,6 @@ var (
 		"device/",
 		"vendor/",
 	}
-	QiifaAbiLibraryList = []string{}
 
 	VersionScriptFlagPrefix = "-Wl,--version-script,"
 
@@ -540,17 +458,6 @@ func init() {
 	}
 	if runtime.GOOS == "darwin" {
 		commonGlobalCflags = append(commonGlobalCflags, "-Wno-unguarded-availability")
-	}
-
-	qiifaBuildConfig := os.Getenv("QIIFA_BUILD_CONFIG")
-	if _, err := os.Stat(qiifaBuildConfig); !os.IsNotExist(err) {
-		data, _ := ioutil.ReadFile(qiifaBuildConfig)
-		var qiifalibs QiifaAbiLibs
-		_ = xml.Unmarshal([]byte(data), &qiifalibs)
-		for i := 0; i < len(qiifalibs.Library); i++ {
-			QiifaAbiLibraryList = append(QiifaAbiLibraryList, qiifalibs.Library[i])
-
-		}
 	}
 
 	pctx.StaticVariable("CommonGlobalConlyflags", strings.Join(commonGlobalConlyflags, " "))
@@ -576,6 +483,7 @@ func init() {
 			// Default to zero initialization.
 			flags = append(flags, "-ftrivial-auto-var-init=zero")
 		}
+
 		// Workaround for ccache with clang.
 		// See http://petereisentraut.blogspot.com/2011/05/ccache-and-clang.html.
 		if ctx.Config().IsEnvTrue("USE_CCACHE") {
@@ -609,9 +517,9 @@ func init() {
 	})
 
 	pctx.VariableFunc("NoOverrideGlobalCflags", func(ctx android.PackageVarContext) string {
-		flags := noOverrideGlobalCflags
+		flags := slices.Clone(noOverrideGlobalCflags)
 		if ctx.Config().IsEnvTrue("LLVM_NEXT") {
-			flags = append(noOverrideGlobalCflags, llvmNextExtraCommonGlobalCflags...)
+			flags = append(flags, llvmNextExtraCommonGlobalCflags...)
 			IllegalFlags = []string{} // Don't fail build while testing a new compiler.
 		}
 		return strings.Join(flags, " ")
@@ -620,33 +528,30 @@ func init() {
 	pctx.StaticVariable("NoOverride64GlobalCflags", strings.Join(noOverride64GlobalCflags, " "))
 	pctx.StaticVariable("HostGlobalCflags", strings.Join(hostGlobalCflags, " "))
 	pctx.VariableFunc("NoOverrideExternalGlobalCflags", func(ctx android.PackageVarContext) string {
-		flags := noOverrideExternalGlobalCflags
+		flags := slices.Clone(noOverrideExternalGlobalCflags)
 		if !ctx.Config().ReleaseUseFnoCommonFor3pCode() {
 			flags = append(flags, "-fcommon")
 		}
 		return strings.Join(flags, " ")
 	})
-	pctx.StaticVariable("CommonGlobalCppflags", strings.Join(commonGlobalCppflags, " "))
+	pctx.VariableFunc("CommonGlobalCppflags", func(ctx android.PackageVarContext) string {
+		flags := slices.Clone(commonGlobalCppflags)
+		mode := ctx.Config().ReleaseLibcxxHardeningMode()
+		switch mode {
+		case "":
+			// do nothing
+		case "FAST":
+			flags = append(flags, "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST")
+		default:
+			ctx.Errorf("Unknown RELEASE_LIBCXX_HARDENING_MODE: %q", mode)
+		}
+		return strings.Join(flags, " ")
+	})
+
 	pctx.StaticVariable("NoOverrideTestsGlobalCflags", strings.Join(noOverrideTestsGlobalCflags, " "))
 	pctx.StaticVariable("TestsCflags", strings.Join(extraTestsCflags, " "))
 	pctx.StaticVariable("ExternalCflags", strings.Join(extraExternalCflags, " "))
 
-	// Everything in these lists is a crime against abstraction and dependency tracking.
-	// Do not add anything to this list.
-	commonGlobalIncludes := []string{
-		"system/core/include",
-		"system/logging/liblog/include",
-		"system/media/audio/include",
-		"hardware/libhardware/include",
-		"hardware/libhardware_legacy/include",
-		"hardware/ril/include",
-		"frameworks/native/include",
-		"frameworks/native/opengl/include",
-		"frameworks/av/include",
-	}
-	pctx.PrefixedExistentPathsForSourcesVariable("CommonGlobalIncludes", "-I", commonGlobalIncludes)
-
-	setSdclangVars()
 	pctx.StaticVariableWithEnvOverride("ClangBase", "LLVM_PREBUILTS_BASE", ClangDefaultBase)
 	pctx.VariableFunc("ClangVersion", func(ctx android.PackageVarContext) string {
 		if override := ctx.Config().Getenv("LLVM_PREBUILTS_VERSION"); override != "" {
@@ -687,149 +592,6 @@ func init() {
 	pctx.StaticVariableWithEnvOverride("REAbiLinkerExecStrategy", "RBE_ABI_LINKER_EXEC_STRATEGY", remoteexec.LocalExecStrategy)
 }
 
-func setSdclangVars() {
-	sdclangPath := ""
-	sdclangAEFlag := ""
-	sdclangFlags := ""
-
-	product := os.Getenv("TARGET_BOARD_PLATFORM")
-	aeConfigPath := os.Getenv("SDCLANG_AE_CONFIG")
-	sdclangConfigPath := os.Getenv("SDCLANG_CONFIG")
-	sdclangSA := os.Getenv("SDCLANG_SA_ENABLED")
-
-	type sdclangAEConfig struct {
-		SDCLANG_AE_FLAG string
-	}
-
-	// Load AE config file and set AE flag
-	if file, err := os.Open(aeConfigPath); err == nil {
-		decoder := json.NewDecoder(file)
-		aeConfig := sdclangAEConfig{}
-		if err := decoder.Decode(&aeConfig); err == nil {
-			sdclangAEFlag = aeConfig.SDCLANG_AE_FLAG
-		} else {
-			panic(err)
-		}
-	}
-
-	// Load SD Clang config file and set SD Clang variables
-	var sdclangConfig interface{}
-	if file, err := os.Open(sdclangConfigPath); err == nil {
-		decoder := json.NewDecoder(file)
-		// Parse the config file
-		if err := decoder.Decode(&sdclangConfig); err == nil {
-			config := sdclangConfig.(map[string]interface{})
-			// Retrieve the default block
-			if dev, ok := config["default"]; ok {
-				devConfig := dev.(map[string]interface{})
-				// FORCE_SDCLANG_OFF is required in the default block
-				if _, ok := devConfig["FORCE_SDCLANG_OFF"]; ok {
-					ForceSDClangOff = devConfig["FORCE_SDCLANG_OFF"].(bool)
-				}
-				// SDCLANG is optional in the default block
-				if _, ok := devConfig["SDCLANG"]; ok {
-					SDClang = devConfig["SDCLANG"].(bool)
-				}
-				// SDCLANG_PATH is required in the default block
-				if _, ok := devConfig["SDCLANG_PATH"]; ok {
-					sdclangPath = devConfig["SDCLANG_PATH"].(string)
-				} else {
-					panic("SDCLANG_PATH is required in the default block")
-				}
-				// SDCLANG_FLAGS is optional in the default block
-				if _, ok := devConfig["SDCLANG_FLAGS"]; ok {
-					sdclangFlags = devConfig["SDCLANG_FLAGS"].(string)
-				}
-			} else {
-				panic("Default block is required in the SD Clang config file")
-			}
-			// Retrieve the device specific block if it exists in the config file
-			if dev, ok := config[product]; ok {
-				devConfig := dev.(map[string]interface{})
-				// SDCLANG is optional in the device specific block
-				if _, ok := devConfig["SDCLANG"]; ok {
-					SDClang = devConfig["SDCLANG"].(bool)
-				}
-				// SDCLANG_PATH is optional in the device specific block
-				if _, ok := devConfig["SDCLANG_PATH"]; ok {
-					sdclangPath = devConfig["SDCLANG_PATH"].(string)
-				}
-				// SDCLANG_FLAGS is optional in the device specific block
-				if _, ok := devConfig["SDCLANG_FLAGS"]; ok {
-					sdclangFlags = devConfig["SDCLANG_FLAGS"].(string)
-				}
-			}
-			b, _ := strconv.ParseBool(sdclangSA)
-			if b {
-				llvmsa_loc := "llvmsa"
-				s := []string{sdclangFlags, "--compile-and-analyze", llvmsa_loc}
-				sdclangFlags = strings.Join(s, " ")
-				fmt.Println("Clang SA is enabled: ", sdclangFlags)
-			} else {
-				fmt.Println("Clang SA is not enabled")
-			}
-		} else {
-			panic(err)
-		}
-	} else {
-		fmt.Println(err)
-	}
-
-	// Override SDCLANG if the varialbe is set in the environment
-	if sdclang := os.Getenv("SDCLANG"); sdclang != "" {
-		if override, err := strconv.ParseBool(sdclang); err == nil {
-			SDClang = override
-		}
-	}
-
-	// Sanity check SDCLANG_PATH
-	if envPath := os.Getenv("SDCLANG_PATH"); SDClang && sdclangPath == "" && envPath == "" {
-		panic("SDCLANG_PATH can not be empty")
-	}
-
-	// Override SDCLANG_PATH if the variable is set in the environment
-	pctx.VariableFunc("SDClangBin", func(ctx android.PackageVarContext) string {
-		if override := ctx.Config().Getenv("SDCLANG_PATH"); override != "" {
-			return override
-		}
-		return sdclangPath
-	})
-
-	// Override SDCLANG_COMMON_FLAGS if the variable is set in the environment
-	pctx.VariableFunc("SDClangFlags", func(ctx android.PackageVarContext) string {
-		if override := ctx.Config().Getenv("SDCLANG_COMMON_FLAGS"); override != "" {
-			return override
-		}
-		return sdclangAEFlag + " " + sdclangFlags
-	})
-
-	SDClangPath = sdclangPath
-	// Find the path to SDLLVM's ASan libraries
-	// TODO (b/117846004): Disable setting SDClangAsanLibDir due to unit test path issues
-	//absPath := sdclangPath
-	//if envPath := android.SdclangEnv["SDCLANG_PATH"]; envPath != "" {
-	//	absPath = envPath
-	//}
-	//if !filepath.IsAbs(absPath) {
-	//	absPath = path.Join(androidRoot, absPath)
-	//}
-	//
-	//libDirPrefix := "../lib/clang"
-	//libDir, err := ioutil.ReadDir(path.Join(absPath, libDirPrefix))
-	//if err != nil {
-	//	libDirPrefix = "../lib64/clang"
-	//	libDir, err = ioutil.ReadDir(path.Join(absPath, libDirPrefix))
-	//}
-	//if err != nil {
-	//	panic(err)
-	//}
-	//if len(libDir) != 1 || !libDir[0].IsDir() {
-	//	panic("Failed to find sanitizer libraries")
-	//}
-	//
-	//pctx.StaticVariable("SDClangAsanLibDir", path.Join(absPath, libDirPrefix, libDir[0].Name(), "lib/linux"))
-}
-
 var HostPrebuiltTag = pctx.VariableConfigMethod("HostPrebuiltTag", android.Config.PrebuiltOS)
 
 // ClangPath returns the path to a tool in the LLVM prebuilts directory.
@@ -839,18 +601,20 @@ var HostPrebuiltTag = pctx.VariableConfigMethod("HostPrebuiltTag", android.Confi
 // in incremental soong, the PathForSource() calls may add missing dependencies to a
 // module, and we don't want it to be nondeterministically whichever module calls this first.
 func ClangPath(ctx android.PathContext, file string) android.SourcePath {
-	return clangPath(ctx).Join(ctx, file)
+	return android.PathForSource(ctx, clangPath(ctx), file)
+}
+
+// ClangPathString returns the path to the LLVM prebuilts directory as a string.
+//
+// Most users should use ClangPath() instead.
+func ClangPathString(ctx android.PathContext) string {
+	return clangPath(ctx)
 }
 
 var clangPathKey = android.NewOnceKey("clangPath")
 
-type clangPathResult struct {
-	clangBase    string
-	clangVersion string
-}
-
-func clangPath(ctx android.PathContext) android.SourcePath {
-	res := ctx.Config().Once(clangPathKey, func() interface{} {
+func clangPath(ctx android.PathContext) string {
+	return ctx.Config().Once(clangPathKey, func() interface{} {
 		clangBase := ClangDefaultBase
 		if override := ctx.Config().Getenv("LLVM_PREBUILTS_BASE"); override != "" {
 			clangBase = override
@@ -859,9 +623,8 @@ func clangPath(ctx android.PathContext) android.SourcePath {
 		if override := ctx.Config().Getenv("LLVM_PREBUILTS_VERSION"); override != "" {
 			clangVersion = override
 		}
-		return clangPathResult{clangBase, clangVersion}
-	}).(clangPathResult)
-	return android.PathForSource(ctx, res.clangBase, ctx.Config().PrebuiltOS(), res.clangVersion)
+		return filepath.Join(clangBase, ctx.Config().PrebuiltOS(), clangVersion)
+	}).(string)
 }
 
 func ClangVersion(ctx android.PathContext) string {
@@ -888,4 +651,51 @@ func ClangVersionAtLeast(ctx android.PathContext, minRev int) bool {
 		return false
 	}
 	return curRev >= minRev
+}
+
+func CommonGlobalIncludes(ctx ToolchainFlagsContext) FlagsWithDeps {
+	commonGlobalIncludes := CommonGlobalIncludeDirs()
+
+	flags := make([]string, 0, len(commonGlobalIncludes))
+	phonies := make(android.Paths, 0, len(commonGlobalIncludes))
+
+	for _, dir := range commonGlobalIncludes {
+		flags = append(flags, "-I"+dir)
+		phonies = append(phonies, CCIncludeDirPhony(ctx, dir))
+	}
+
+	return FlagsWithDeps{
+		Flags:      flags,
+		OrderOnlys: phonies,
+	}
+}
+
+func CCIncludeDirPhony(ctx android.CreateNinjaPhonyOnceContext, dir string) android.Path {
+	return ctx.CreateNinjaPhonyOnce(android.CNPOArgs{
+		Name: "cc_include_dir_" + strings.ReplaceAll(dir, "/", "_"),
+		Globs: []string{
+			filepath.Join(dir, "**/*.{h,inc}"),
+		},
+		// Some include dirs have dangling symlinks. IMO we should eventually transition
+		// to having all deps be lstat-deps, so it's not a problem.
+		FilterDanglingSymlinks: true,
+		ExpandBraces:           true,
+	})
+}
+
+// Exposed for tests, use CommonGlobalIncludes() instead.
+func CommonGlobalIncludeDirs() []string {
+	// Everything in these lists is a crime against abstraction and dependency tracking.
+	// Do not add anything to this list.
+	return []string{
+		"system/core/include",
+		"system/logging/liblog/include",
+		"system/media/audio/include",
+		"hardware/libhardware/include",
+		"hardware/libhardware_legacy/include",
+		"hardware/ril/include",
+		"frameworks/native/include",
+		"frameworks/native/opengl/include",
+		"frameworks/av/include",
+	}
 }

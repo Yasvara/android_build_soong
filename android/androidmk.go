@@ -414,12 +414,17 @@ func (a *AndroidMkEntries) fillInEntries(ctx fillInEntriesContext, mod Module) {
 	} else {
 		a.SetOptionalPath("LOCAL_CHECKED_MODULE", a.OutputFile)
 	}
-        if moduleBuildTargetsInfo.ModulePhonyTarget != nil {
-                a.SetPath("LOCAL_ADDITIONAL_CHECKED_MODULE", moduleBuildTargetsInfo.ModulePhonyTarget)
-        }
 
-        platformAvailabilityInfo := OtherModuleProviderOrDefault(ctx, mod, PlatformAvailabilityInfoProvider)
-        a.SetBoolIfTrue("LOCAL_NOT_AVAILABLE_FOR_PLATFORM", platformAvailabilityInfo.NotAvailableToPlatform)
+	if moduleBuildTargetsInfo != nil && moduleBuildTargetsInfo.ModulePhonyTarget != nil {
+		a.SetPath("LOCAL_ADDITIONAL_CHECKED_MODULE", moduleBuildTargetsInfo.ModulePhonyTarget)
+	}
+
+	if len(info.TestData) > 0 {
+		a.AddStrings("LOCAL_TEST_DATA", androidMkDataPaths(info.TestData)...)
+	}
+
+	platformAvailabilityInfo := OtherModuleProviderOrDefault(ctx, mod, PlatformAvailabilityInfoProvider)
+	a.SetBoolIfTrue("LOCAL_NOT_AVAILABLE_FOR_PLATFORM", platformAvailabilityInfo.NotAvailableToPlatform)
 
 	archStr := base.Arch().ArchType.String()
 	host := false
@@ -561,6 +566,20 @@ func allModulesSorted(ctx SingletonContext) []ModuleOrProxy {
 	// Sort the module list by the module names to eliminate random churns, which may erroneously
 	// invoke additional build processes.
 	sort.SliceStable(allModules, func(i, j int) bool {
+		a := allModules[i]
+		b := allModules[j]
+		if ctx.ModuleName(a) == ctx.ModuleName(b) {
+			aCommonInfo := OtherModulePointerProviderOrDefault(ctx, a, CommonModuleInfoProvider)
+			bCommonInfo := OtherModulePointerProviderOrDefault(ctx, b, CommonModuleInfoProvider)
+			// Notice File generation logic in Make packaging expect the host variant to appear first.
+			if aCommonInfo.Target.Os.Class == Host && bCommonInfo.Target.Os.Class == Device {
+				return true
+			}
+			if aCommonInfo.Target.Os.Class == Device && bCommonInfo.Target.Os.Class == Host {
+				return false
+			}
+			return a.String() < b.String()
+		}
 		return ctx.ModuleName(allModules[i]) < ctx.ModuleName(allModules[j])
 	})
 
@@ -732,7 +751,7 @@ func translateAndroidModule(ctx SingletonContext, w io.Writer, moduleInfoJSONs *
 		case "*android_sdk.sdkRepoHost": // doesn't go through base_rules
 		case "*apex.apexBundle": // license properties written
 		case "*bpf.bpf": // license properties written (both for module and objs)
-		case "*libbpf_prog.libbpfProg": // license properties written (both for module and objs)
+		case "*libbpf.libbpfProg": // license properties written (both for module and objs)
 		case "*genrule.Module": // writes non-custom before adding .phony
 		case "*java.SystemModules": // doesn't go through base_rules
 		case "*java.systemModulesImport": // doesn't go through base_rules
@@ -845,10 +864,13 @@ func shouldGeneratePhonyTargets(ctx ConfigurableEvaluatorContext, module *Module
 
 // A utility func to format LOCAL_TEST_DATA outputs. See the comments on DataPath to understand how
 // to use this func.
-func AndroidMkDataPaths(data []DataPath) []string {
+func androidMkDataPaths(data []DataPath) []string {
 	var testFiles []string
 	for _, d := range data {
 		rel := d.SrcPath.Rel()
+		if d.WithoutRel {
+			rel = d.SrcPath.Base()
+		}
 		path := d.SrcPath.String()
 		// LOCAL_TEST_DATA requires the rel portion of the path to be removed from the path.
 		if !strings.HasSuffix(path, rel) {
@@ -1174,7 +1196,7 @@ func (a *AndroidMkInfo) fillInEntries(ctx fillInEntriesContext, mod ModuleOrProx
 	}
 
 	if len(info.TestData) > 0 {
-		helperInfo.AddStrings("LOCAL_TEST_DATA", AndroidMkDataPaths(info.TestData)...)
+		helperInfo.AddStrings("LOCAL_TEST_DATA", androidMkDataPaths(info.TestData)...)
 	}
 
 	if platformAvailabilityInfo, ok := OtherModuleProvider(ctx, mod, PlatformAvailabilityInfoProvider); ok {

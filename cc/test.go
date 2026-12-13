@@ -221,20 +221,20 @@ func (test *testDecorator) linkerFlags(ctx ModuleContext, flags Flags) Flags {
 		return flags
 	}
 
-	flags.Local.CFlags = append(flags.Local.CFlags, "-DGTEST_HAS_STD_STRING")
+	flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps("-DGTEST_HAS_STD_STRING")
 	if ctx.Host() {
-		flags.Local.CFlags = append(flags.Local.CFlags, "-O0", "-g")
+		flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps("-O0", "-g")
 
 		switch ctx.Os() {
 		case android.Windows:
-			flags.Local.CFlags = append(flags.Local.CFlags, "-DGTEST_OS_WINDOWS")
+			flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps("-DGTEST_OS_WINDOWS")
 		case android.Linux:
-			flags.Local.CFlags = append(flags.Local.CFlags, "-DGTEST_OS_LINUX")
+			flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps("-DGTEST_OS_LINUX")
 		case android.Darwin:
-			flags.Local.CFlags = append(flags.Local.CFlags, "-DGTEST_OS_MAC")
+			flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps("-DGTEST_OS_MAC")
 		}
 	} else {
-		flags.Local.CFlags = append(flags.Local.CFlags, "-DGTEST_OS_LINUX_ANDROID")
+		flags.Local.CFlags = flags.Local.CFlags.AppendNoDeps("-DGTEST_OS_LINUX_ANDROID")
 	}
 
 	return flags
@@ -309,7 +309,7 @@ func (test *testBinary) linkerFlags(ctx ModuleContext, flags Flags) Flags {
 	// Add a default rpath to allow tests to dlopen libraries specified in data_libs.
 	// Host modules already get an rpath specified in linker.go.
 	if !ctx.Host() {
-		flags.Global.LdFlags = append(flags.Global.LdFlags, `-Wl,-rpath,\$$ORIGIN`)
+		flags.Global.LdFlags = flags.Global.LdFlags.AppendNoDeps(`-Wl,-rpath,\$$ORIGIN`)
 	}
 	return flags
 }
@@ -434,6 +434,7 @@ func (test *testBinary) install(ctx ModuleContext, file android.Path) {
 		IsUnitTest:           Bool(test.Properties.Test_options.Unit_test),
 	})
 
+	test.binaryDecorator.baseInstaller.installTestData(ctx, test.data)
 	test.binaryDecorator.baseInstaller.install(ctx, file)
 	if Bool(test.Properties.Standalone_test) {
 		packagingSpecsBuilder := depset.NewBuilder[android.PackagingSpec](depset.TOPOLOGICAL)
@@ -617,6 +618,11 @@ type BenchmarkProperties struct {
 	// the test
 	Data []string `android:"path"`
 
+	// Same as data, but adds dependencies on modules using the device's os variant, and common
+	// architecture's variant. Can be useful to add device-built apps to the data of a host
+	// benchmark.
+	Device_common_data []string `android:"path_device_common"`
+
 	// list of compatibility suites (for example "cts", "vts") that the module should be
 	// installed into.
 	Test_suites []string `android:"arch_variant"`
@@ -666,6 +672,9 @@ func (benchmark *benchmarkDecorator) install(ctx ModuleContext, file android.Pat
 	for _, d := range android.PathsForModuleSrc(ctx, benchmark.Properties.Data) {
 		benchmark.data = append(benchmark.data, android.DataPath{SrcPath: d})
 	}
+	for _, d := range android.PathsForModuleSrc(ctx, benchmark.Properties.Device_common_data) {
+		benchmark.data = append(benchmark.data, android.DataPath{SrcPath: d})
+	}
 
 	var configs []tradefed.Config
 	if Bool(benchmark.Properties.Require_root) {
@@ -683,6 +692,7 @@ func (benchmark *benchmarkDecorator) install(ctx ModuleContext, file android.Pat
 
 	benchmark.binaryDecorator.baseInstaller.dir = filepath.Join("benchmarktest", ctx.ModuleName())
 	benchmark.binaryDecorator.baseInstaller.dir64 = filepath.Join("benchmarktest64", ctx.ModuleName())
+	benchmark.binaryDecorator.baseInstaller.installTestData(ctx, benchmark.data)
 	benchmark.binaryDecorator.baseInstaller.install(ctx, file)
 
 	c, ok := ctx.Module().(*Module)

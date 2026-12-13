@@ -38,6 +38,7 @@ java_defaults {
     visibility: ["//visibility:public"],
     sdk_version: "none",
     system_modules: "none",
+    is_stubs_module: true,
 }
 
 soong_config_module_type {
@@ -103,9 +104,6 @@ java_api_library {
         "art.module.public.api.stubs.source.api.contribution",
         "conscrypt.module.public.api.stubs.source.api.contribution",
         "i18n.module.public.api.stubs.source.api.contribution",
-    ],
-    libs: [
-        "stub-annotations",
     ],
     enable_validation: false,
     stubs_type: "everything",
@@ -342,6 +340,7 @@ java_defaults {
     sdk_version: "none",
     system_modules: "none",
     patch_module: "java.base",
+    is_stubs_module: true,
 }
 
 // Same as legacy.core.platform.api.stubs, but android annotations are
@@ -360,6 +359,7 @@ java_library {
         "legacy.core.platform.api.stubs",
     ],
     patch_module: "java.base",
+    is_stubs_module: true,
 }
 
 java_library {
@@ -392,6 +392,7 @@ java_library {
         "stable.core.platform.api.stubs",
     ],
     patch_module: "java.base",
+    is_stubs_module: true,
 }
 
 // Used when compiling higher-level code against *.core.platform.api.stubs.
@@ -477,4 +478,12 @@ java_system_modules {
         // Additional classes needed by javac but which are not present in the stubs.
         "art-module-intra-core-api-stubs-system-modules-lib",
     ],
+}
+
+// Jarjar rules to remove stub-annotations from stubs libraries when they are
+// compiled from source (which happens when system_modules is "none").
+filegroup {
+    name: "stub-annotations-jarjar-rules",
+    srcs: ["stub-annotations-jarjar-rules.txt"],
+    visibility: ["//visibility:public"],
 }

@@ -32,7 +32,7 @@ var (
 	xmllintDtd = pctx.AndroidStaticRule("xmllint-dtd",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				xmlLint, ` --dtdvalid $dtd $in > /dev/null && `, "touch", ` -a $out`),
+				xmlLint, ` --dtdvalid $dtd $in > /dev/null && `, android.Touch, ` -a $out`),
 			Restat: true,
 		},
 		"dtd")
@@ -40,7 +40,7 @@ var (
 	xmllintXsd = pctx.AndroidStaticRule("xmllint-xsd",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				xmlLint, ` --schema $xsd $in > /dev/null && `, "touch", ` -a $out`),
+				xmlLint, ` --schema $xsd $in > /dev/null && `, android.Touch, ` -a $out`),
 			Restat: true,
 		},
 		"xsd")
@@ -48,7 +48,7 @@ var (
 	xmllintMinimal = pctx.AndroidStaticRule("xmllint-minimal",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				xmlLint, ` $in > /dev/null && `, "touch", ` -a $out`),
+				xmlLint, ` $in > /dev/null && `, android.Touch, ` -a $out`),
 			Restat: true,
 		})
 )
