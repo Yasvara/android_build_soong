@@ -480,9 +480,43 @@ func PrebuiltSourceDepsMutator(ctx BottomUpMutatorContext) {
 			name := bmn.BaseModuleName()
 			if ctx.OtherModuleExists(name) {
 				p.properties.SourceExists = true
-				if ctx.ModuleName() != PrebuiltNameFromSource(name) {
+				needReverseDep := ctx.ModuleName() != PrebuiltNameFromSource(name)
+				if !needReverseDep {
+					// When a prebuilt resides in a namespace that imports the source module's
+					// namespace without a reciprocal import (e.g. vendor/<oem>/<device>
+					// importing hardware/qcom-caf/<soc>), the source module's forward lookup
+					// cannot see this prebuilt. Fall back to a reverse dependency when the
+					// source namespace does not resolve PrebuiltNameFromSource(name) to this
+					// prebuilt's namespace.
+					prebuiltNs := ctx.Namespace()
+					if prebuiltNs != nil && prebuiltNs.visibleNamespaces != nil {
+						var sourceNs *Namespace
+						for _, candidate := range prebuiltNs.visibleNamespaces {
+							if _, ok := candidate.moduleContainer.ModuleFromName(name, nil); ok {
+								sourceNs = candidate
+								break
+							}
+						}
+						if sourceNs != nil && sourceNs != prebuiltNs && sourceNs.visibleNamespaces != nil {
+							sourceCanSeePrebuilt := false
+							for _, vis := range sourceNs.visibleNamespaces {
+								if _, ok := vis.moduleContainer.ModuleFromName(ctx.ModuleName(), nil); ok {
+									if vis == prebuiltNs && !(sourceNs.Path != "." && prebuiltNs.Path == ".") {
+										sourceCanSeePrebuilt = true
+									}
+									break
+								}
+							}
+							if !sourceCanSeePrebuilt {
+								needReverseDep = true
+							}
+						}
+					}
+				}
+				if needReverseDep {
 					// Some prebuilt modules can use `source_module_name` to specify its source module,
-					// and deviate away from the typical prebuilt naming convention.
+					// and deviate away from the typical prebuilt naming convention, or live in a
+					// namespace that is not visible from the source module's namespace.
 					// For backwards compatibility, use ReverseDependency for those in full analysis, and
 					// raise an exception in partial analysis.
 					if ctx.Config().Getenv("SOONG_PARTIAL_ANALYSIS") != "" {
