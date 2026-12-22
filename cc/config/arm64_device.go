@@ -50,7 +50,7 @@ var (
 		// modules such as cronet. A missed unroll is only a missed hint, so
 		// keep the diagnostic as a warning.
 		"armv9-a": {
-			"-march=armv9-a+crypto+nosve+dotprod+fp16+i8mm",
+			"-march=armv9-a+crypto+sha3+dotprod+fp16+i8mm+bf16+nosve+nosve2",
 			"-Wno-error=pass-failed",
 		},
 		"armv9-2a":                {"-march=armv9.2-a"},
@@ -96,7 +96,7 @@ var (
 		// Zero-init of stack variables stays: AOSP has uninitialized members it hides (ART's
 		// InlinedVector::size_ crashed zygote in preload without it). It costs well under 1%.
 		"cortex-a720": []string{
-			"-mcpu=cortex-a720+nosve",
+			"-mcpu=cortex-a720+nosve+nosve2",
 			"-O3",
 			"-fno-stack-protector",
 			"-fno-stack-clash-protection",

@@ -29,7 +29,10 @@ var (
 	aconfig               = pctx.HostTool("aconfig")
 	mergeAconfigFilesRule = pctx.AndroidStaticRule("mergeAconfigFilesRule",
 		blueprint.RuleParams{
-			Command2: blueprint.NewCommand(aconfig, ` dump --dedup --format protobuf --out $out $flags`),
+			Command2: blueprint.NewCommand(
+				aconfig, ` dump --dedup --format protobuf --out ${out}.tmp $flags`,
+				` && `, CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "flags")
 )
 

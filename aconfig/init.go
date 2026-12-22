@@ -68,33 +68,45 @@ var (
 	AllDeclarationsRule = pctx.AndroidStaticRule("All_aconfig_declarations_dump",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				Aconfig, ` dump-cache --dedup --verify-groups --format protobuf --out ${out} ${cache_files}`),
+				Aconfig, ` dump-cache --dedup --verify-groups --format protobuf --out ${out}.tmp ${cache_files}`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "cache_files")
 	AllDeclarationsRuleTextProto = pctx.AndroidStaticRule("All_aconfig_declarations_dump_textproto",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				Aconfig, ` dump-cache --dedup --verify-groups --format textproto --out ${out} ${cache_files}`),
+				Aconfig, ` dump-cache --dedup --verify-groups --format textproto --out ${out}.tmp ${cache_files}`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "cache_files")
 
 	allDeclarationsRuleStoragePackageMap = pctx.AndroidStaticRule("all_aconfig_declarations_storage_package_map",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				Aconfig, ` create-storage --container ${container} --file package_map --out ${out} ${cache_files} --version ${version}`),
+				Aconfig, ` create-storage --container ${container} --file package_map --out ${out}.tmp ${cache_files} --version ${version}`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "container", "cache_files", "version")
 	allDeclarationsRuleStorageFlagMap = pctx.AndroidStaticRule("all_aconfig_declarations_storage_flag_map",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				Aconfig, ` create-storage --container ${container} --file flag_map --out ${out} ${cache_files} --version ${version}`),
+				Aconfig, ` create-storage --container ${container} --file flag_map --out ${out}.tmp ${cache_files} --version ${version}`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "container", "cache_files", "version")
 	allDeclarationsRuleStorageFlagInfo = pctx.AndroidStaticRule("all_aconfig_declarations_storage_flag_info",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				Aconfig, ` create-storage --container ${container} --file flag_info --out ${out} ${cache_files} --version ${version}`),
+				Aconfig, ` create-storage --container ${container} --file flag_info --out ${out}.tmp ${cache_files} --version ${version}`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "container", "cache_files", "version")
 	allDeclarationsRuleStorageFlagVal = pctx.AndroidStaticRule("all_aconfig_declarations_storage_flag_val",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				Aconfig, ` create-storage --container ${container} --file flag_val --out ${out} ${cache_files} --version ${version}`),
+				Aconfig, ` create-storage --container ${container} --file flag_val --out ${out}.tmp ${cache_files} --version ${version}`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "container", "cache_files", "version")
 	ExportedFlagCheckRule = pctx.AndroidStaticRule("ExportedFlagCheckRule",
 		blueprint.RuleParams{
@@ -102,13 +114,17 @@ var (
 				exportedFlagCheck, ` validate-exported-flags `,
 				`  ${parsed_flags_file} `,
 				`  ${finalized_flags_file} `,
-				`  ${api_signature_files} > ${out}`),
+				`  ${api_signature_files} > ${out}.tmp`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "api_signature_files", "finalized_flags_file", "parsed_flags_file")
 
 	CreateStorageRule = pctx.AndroidStaticRule("aconfig_create_storage",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				Aconfig, ` create-storage --container ${container} --file ${file_type} --out ${out} ${cache_files} --version ${version}`),
+				Aconfig, ` create-storage --container ${container} --file ${file_type} --out ${out}.tmp ${cache_files} --version ${version}`,
+				` && `, android.CpIfChanged, ` ${out}.tmp ${out}`),
+			Restat: true,
 		}, "container", "file_type", "cache_files", "version")
 
 	// For exported_java_aconfig_library: Generate a JAR from all

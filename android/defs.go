@@ -167,7 +167,8 @@ var (
 	remotePool = blueprint.NewBuiltinPool("remote_pool")
 
 	// Used for processes that need significant RAM to ensure there are not too many running in parallel.
-	highmemPool = blueprint.NewBuiltinPool("highmem_pool")
+	HighmemPool = blueprint.NewBuiltinPool("highmem_pool")
+	highmemPool = HighmemPool
 
 	// Used for processes that need somewhat significant RAM to ensure there are not too many running in parallel.
 	midmemPool = blueprint.NewBuiltinPool("midmem_pool")

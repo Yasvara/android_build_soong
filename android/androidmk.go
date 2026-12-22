@@ -31,6 +31,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/google/blueprint"
 	"github.com/google/blueprint/pathtools"
@@ -611,23 +612,176 @@ func (c *androidMkSingleton) GenerateBuildActions(ctx SingletonContext) {
 	})
 }
 
+type androidMkCtxErrorKind int
+
+const (
+	androidMkErrProperty androidMkCtxErrorKind = iota
+	androidMkErrModule
+	androidMkErrGeneral
+)
+
+type androidMkCtxError struct {
+	kind     androidMkCtxErrorKind
+	mod      ModuleOrProxy
+	property string
+	format   string
+	args     []interface{}
+}
+
+// androidMkWorkerContext wraps SingletonContext for safe concurrent module translation:
+//   - serializes otherModuleProvider (blueprint's singletonContext.ModuleProvider writes to its
+//     unsynchronized depProviders map), and
+//   - buffers context error calls locally so they can be replayed in deterministic module order.
+type androidMkWorkerContext struct {
+	SingletonContext
+	providerMu *sync.Mutex
+	ctxErrors  []androidMkCtxError
+}
+
+func (w *androidMkWorkerContext) otherModuleProvider(module ModuleOrProxy, provider blueprint.AnyProviderKey) (any, bool) {
+	w.providerMu.Lock()
+	val, ok := w.SingletonContext.otherModuleProvider(module, provider)
+	w.providerMu.Unlock()
+	return val, ok
+}
+
+func (w *androidMkWorkerContext) OtherModulePropertyErrorf(module ModuleOrProxy, property string, format string, args ...interface{}) {
+	w.ctxErrors = append(w.ctxErrors, androidMkCtxError{
+		kind:     androidMkErrProperty,
+		mod:      module,
+		property: property,
+		format:   format,
+		args:     args,
+	})
+}
+
+func (w *androidMkWorkerContext) ModuleErrorf(module ModuleOrProxy, format string, args ...interface{}) {
+	w.ctxErrors = append(w.ctxErrors, androidMkCtxError{
+		kind:   androidMkErrModule,
+		mod:    module,
+		format: format,
+		args:   args,
+	})
+}
+
+func (w *androidMkWorkerContext) Errorf(format string, args ...interface{}) {
+	w.ctxErrors = append(w.ctxErrors, androidMkCtxError{
+		kind:   androidMkErrGeneral,
+		format: format,
+		args:   args,
+	})
+}
+
+type androidMkChunkResult struct {
+	buf             bytes.Buffer
+	moduleInfoJSONs []*ModuleInfoJSON
+	typeStats       map[string]int
+	ctxErrors       []androidMkCtxError
+	err             error
+	panicVal        any
+}
+
 func translateAndroidMk(ctx SingletonContext, absMkFile string, moduleInfoJSONPath WritablePath, mods []ModuleOrProxy) error {
-	buf := &bytes.Buffer{}
-
 	var moduleInfoJSONs []*ModuleInfoJSON
-
-	fmt.Fprintln(buf, "LOCAL_MODULE_MAKEFILE := $(lastword $(MAKEFILE_LIST))")
-
 	typeStats := make(map[string]int)
-	for _, mod := range mods {
-		err := translateAndroidMkModule(ctx, buf, &moduleInfoJSONs, mod)
-		if err != nil {
-			os.Remove(absMkFile)
-			return err
+
+	var results []androidMkChunkResult
+	if len(mods) > 0 {
+		numWorkers := runtime.GOMAXPROCS(0)
+		if numWorkers > len(mods) {
+			numWorkers = len(mods)
+		}
+		if numWorkers < 1 {
+			numWorkers = 1
 		}
 
-		if ctx.IsPrimaryModule(mod) {
-			typeStats[ctx.ModuleType(mod)] += 1
+		results = make([]androidMkChunkResult, numWorkers)
+		var providerMu sync.Mutex
+		var wg sync.WaitGroup
+
+		baseChunk := len(mods) / numWorkers
+		remainder := len(mods) % numWorkers
+		start := 0
+		for i := 0; i < numWorkers; i++ {
+			end := start + baseChunk
+			if i < remainder {
+				end++
+			}
+			chunkMods := mods[start:end]
+			res := &results[i]
+			start = end
+
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				workerCtx := &androidMkWorkerContext{
+					SingletonContext: ctx,
+					providerMu:       &providerMu,
+				}
+				defer func() {
+					res.ctxErrors = workerCtx.ctxErrors
+					if r := recover(); r != nil {
+						res.panicVal = r
+					}
+				}()
+
+				res.typeStats = make(map[string]int)
+				for _, mod := range chunkMods {
+					err := translateAndroidMkModule(workerCtx, &res.buf, &res.moduleInfoJSONs, mod)
+					if err != nil {
+						res.err = err
+						return
+					}
+
+					if workerCtx.IsPrimaryModule(mod) {
+						res.typeStats[workerCtx.ModuleType(mod)] += 1
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	const mkHeader = "LOCAL_MODULE_MAKEFILE := $(lastword $(MAKEFILE_LIST))\n"
+	totalBufSize := len(mkHeader)
+	totalModuleInfoJSONs := 0
+	for i := range results {
+		res := &results[i]
+		for _, ce := range res.ctxErrors {
+			switch ce.kind {
+			case androidMkErrProperty:
+				ctx.OtherModulePropertyErrorf(ce.mod, ce.property, ce.format, ce.args...)
+			case androidMkErrModule:
+				ctx.ModuleErrorf(ce.mod, ce.format, ce.args...)
+			case androidMkErrGeneral:
+				ctx.Errorf(ce.format, ce.args...)
+			}
+		}
+		if res.err != nil {
+			os.Remove(absMkFile)
+			return res.err
+		}
+		if res.panicVal != nil {
+			panic(res.panicVal)
+		}
+		totalBufSize += res.buf.Len()
+		totalModuleInfoJSONs += len(res.moduleInfoJSONs)
+	}
+
+	buf := &bytes.Buffer{}
+	buf.Grow(totalBufSize)
+	buf.WriteString(mkHeader)
+
+	if totalModuleInfoJSONs > 0 {
+		moduleInfoJSONs = make([]*ModuleInfoJSON, 0, totalModuleInfoJSONs)
+	}
+	for i := range results {
+		res := &results[i]
+		buf.Write(res.buf.Bytes())
+		res.buf = bytes.Buffer{}
+		moduleInfoJSONs = append(moduleInfoJSONs, res.moduleInfoJSONs...)
+		for k, v := range res.typeStats {
+			typeStats[k] += v
 		}
 	}
 

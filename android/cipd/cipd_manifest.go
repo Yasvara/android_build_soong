@@ -26,7 +26,7 @@ func init() {
 }
 
 func RegisterCipdManifestComponents(ctx android.RegistrationContext) {
-	ctx.RegisterSingletonType("cipd_manifest", cipdManifestFactory)
+	ctx.RegisterParallelSingletonType("cipd_manifest", cipdManifestFactory)
 }
 
 type cipdManifestSingleton struct{}

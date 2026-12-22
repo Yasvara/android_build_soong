@@ -1748,9 +1748,12 @@ func collectTransitiveStaticLibs(ctx ModuleContext) []depset.DepSet[android.Path
 }
 
 func ndkSharedLibDeps(ctx ModuleContext) android.Paths {
-	if ctx.Module().(*Module).IsSdkVariant() {
+	mod := ctx.Module().(*Module)
+	if mod.IsSdkVariant() && !mod.IsNDKStubLibrary() {
 		// The NDK sysroot timestamp file depends on all the NDK
-		// sysroot header and shared library files.
+		// sysroot header and shared library files. NDK stub libraries
+		// themselves are inputs to ndk_base.timestamp, so exclude them
+		// to avoid a self-dependency cycle.
 		return android.Paths{getNdkBaseTimestampFile(ctx)}
 	}
 	return nil

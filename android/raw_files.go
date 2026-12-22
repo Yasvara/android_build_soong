@@ -22,6 +22,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/google/blueprint"
@@ -201,15 +203,8 @@ func (rawFilesSingleton) GenerateBuildActions(ctx SingletonContext) {
 	rawFileSet := getRawFileSet(ctx.Config())
 	rawFilesDir := PathForOutput(ctx, "raw"+proptools.String(ctx.Config().productVariables.Make_suffix)).String()
 	absRawFilesDir := absolutePath(rawFilesDir)
-	err := filepath.WalkDir(absRawFilesDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			// Ignore obsolete directories for now.
-			return nil
-		}
 
+	cleanFile := func(path string) error {
 		// Assume the basename of the file is a hash
 		key := filepath.Base(path)
 		relPath, err := filepath.Rel(absRawFilesDir, path)
@@ -226,8 +221,62 @@ func (rawFilesSingleton) GenerateBuildActions(ctx SingletonContext) {
 			os.Remove(path)
 		}
 		return nil
-	})
+	}
+
+	entries, err := os.ReadDir(absRawFilesDir)
 	if err != nil {
 		panic(fmt.Errorf("failed to clean %q: %w", rawFilesDir, err))
+	}
+
+	var subdirs []string
+	for _, entry := range entries {
+		entryPath := filepath.Join(absRawFilesDir, entry.Name())
+		if entry.IsDir() {
+			subdirs = append(subdirs, entryPath)
+		} else {
+			if err := cleanFile(entryPath); err != nil {
+				panic(fmt.Errorf("failed to clean %q: %w", rawFilesDir, err))
+			}
+		}
+	}
+
+	if len(subdirs) > 0 {
+		numWorkers := runtime.GOMAXPROCS(0)
+		if numWorkers > len(subdirs) {
+			numWorkers = len(subdirs)
+		}
+		workCh := make(chan int, len(subdirs))
+		for i := range subdirs {
+			workCh <- i
+		}
+		close(workCh)
+
+		errs := make([]error, len(subdirs))
+		var wg sync.WaitGroup
+		wg.Add(numWorkers)
+		for w := 0; w < numWorkers; w++ {
+			go func() {
+				defer wg.Done()
+				for i := range workCh {
+					errs[i] = filepath.WalkDir(subdirs[i], func(path string, d fs.DirEntry, err error) error {
+						if err != nil {
+							return err
+						}
+						if d.IsDir() {
+							// Ignore obsolete directories for now.
+							return nil
+						}
+						return cleanFile(path)
+					})
+				}
+			}()
+		}
+		wg.Wait()
+
+		for _, walkErr := range errs {
+			if walkErr != nil {
+				panic(fmt.Errorf("failed to clean %q: %w", rawFilesDir, walkErr))
+			}
+		}
 	}
 }

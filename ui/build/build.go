@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"sync"
 	"text/template"
+	"time"
 
 	"android/soong/elf"
 	"android/soong/ui/bonsai"
@@ -393,13 +394,13 @@ func Build(ctx Context, config Config) {
 			installCleanIfNecessary(ctx, config)
 		}
 		partialCompileCleanIfNecessary(ctx, config)
-		cleanCheckApiDir(ctx, config)
+		ninjaStartTime := time.Now().Add(-50 * time.Millisecond)
 		runNinjaForBuild(ctx, config)
 		updateBuildIdDir(ctx, config)
 
 		runUpdateApi(ctx, config)
 		runUpdateAidlApi(ctx, config)
-		runCheckApi(ctx, config)
+		runCheckApi(ctx, config, ninjaStartTime)
 		createCompDbSymlink(ctx, config)
 		createRustProjectSymlink(ctx, config)
 	}

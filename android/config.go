@@ -539,8 +539,8 @@ type jsonConfigurable interface {
 // To add a new feature to the list, add the field in the struct
 // `partialCompileFlags` above, and then add the name of the field in the
 // switch statement below.
-func (c *config) parsePartialCompileFlags(isEngBuild bool) (partialCompileFlags, error) {
-	if !isEngBuild {
+func (c *config) parsePartialCompileFlags(isDebuggableBuild bool) (partialCompileFlags, error) {
+	if !isDebuggableBuild {
 		return partialCompileFlags{}, nil
 	}
 	value := c.Getenv("SOONG_PARTIAL_COMPILE")
@@ -814,7 +814,7 @@ func initConfig(cmdArgs CmdArgs, availableEnv shared.EnvFileData) (*config, erro
 		return &config{}, err
 	}
 
-	newConfig.partialCompileFlags, err = newConfig.parsePartialCompileFlags(newConfig.Eng())
+	newConfig.partialCompileFlags, err = newConfig.parsePartialCompileFlags(newConfig.Debuggable() || newConfig.Eng())
 	if err != nil {
 		return &config{}, err
 	}

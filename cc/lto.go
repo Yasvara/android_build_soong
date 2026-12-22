@@ -171,7 +171,7 @@ func (lto *lto) flags(ctx ModuleContext, flags Flags) Flags {
 			// Limit the size of the ThinLTO cache to the lesser of 10% of available
 			// disk space and 10GB.
 			cachePolicyFormat := "-Wl,--thinlto-cache-policy="
-			policy := "cache_size=10%:cache_size_bytes=10g"
+			policy := "cache_size=10%:cache_size_bytes=10g:prune_after=168h"
 			ltoLdFlags = append(ltoLdFlags, cachePolicyFormat+policy)
 		}
 

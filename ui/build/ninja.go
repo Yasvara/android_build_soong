@@ -431,6 +431,18 @@ func runNinja(ctx Context, config Config, ninjaArgs []string) {
 			"SISO_PROJECT",
 			"SISO_CREDENTIAL_HELPER",
 			"SISO_LIMITS",
+
+			// Yasvara runtime build accelerators (output-invariant)
+			"YVD_JVM_SOCK",
+			"YVD_JVM_CLIENT",
+			"YVD_KOTLIN_IC",
+			"YVD_KSP_ACCEL",
+			"YVD_KSP_SMART",
+			"YVD_KSP_BIN",
+			"YVD_KSP_ACCEL_BIN",
+			"YVD_KSP_VERBOSE",
+			"YVD_D8_ACCEL",
+			"YVD_R8_ACCEL",
 		}, config.BuildBrokenNinjaUsesEnvVars()...)...)
 	}
 

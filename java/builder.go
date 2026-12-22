@@ -78,7 +78,11 @@ var (
 	javacIncClean = pctx.AndroidStaticRule("javac-inc-partialcompileclean",
 		blueprint.RuleParams{
 			Command2: blueprint.NewCommand(
-				android.Rm, ` -rf "${srcJarDir}" "${outDir}" "${annoDir}" "${annoSrcJar}" "${builtOut}"`,
+				android.Rm, ` -rf "${srcJarDir}" "${outDir}" "${annoDir}" "${annoSrcJar}" "${builtOut}" `,
+				`"${builtOut}.proto" "${builtOut}.input.pc_state" "${builtOut}.deps.pc_state" `,
+				`"${builtOut}.headers.pc_state" "${builtOut}.crossModuleDeps.pc_state" `,
+				`"${builtOut}.input.pc_state.new" "${builtOut}.deps.pc_state.new" `,
+				`"${builtOut}.headers.pc_state.new" "${builtOut}.crossModuleDeps.pc_state.new"`,
 			),
 			// Sandboxing this rule would cause it to be a no-op, as sandboxed rules cannot affect their inputs
 			SandboxDisabled: true,
@@ -115,8 +119,8 @@ var (
 			`-d $outDir -s $annoDir @$out.inc.rsp ; fi ) && ` +
 			`${config.SoongZipCmd} -jar -o $annoSrcJar.tmp -C $annoDir -D $annoDir && ` +
 			`${config.SoongZipCmd} -jar -o $out.tmp -C $outDir -D $outDir && ` +
-			`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; fi && ` +
-			`if ! cmp -s "$annoSrcJar.tmp" "$annoSrcJar"; then mv "$annoSrcJar.tmp" "$annoSrcJar"; fi && ` +
+			`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi && ` +
+			`if ! cmp -s "$annoSrcJar.tmp" "$annoSrcJar"; then mv "$annoSrcJar.tmp" "$annoSrcJar"; else rm -f "$annoSrcJar.tmp"; fi && ` +
 			`if [ -f "$out.input.pc_state.new" ]; then mv "$out.input.pc_state.new" "$out.input.pc_state" && ` +
 			`rm -rf $out.input.pc_state.new; fi && ` +
 			`if [ -f "$out.deps.pc_state.new" ]; then mv "$out.deps.pc_state.new" "$out.deps.pc_state" && ` +
@@ -174,8 +178,8 @@ var (
 				`-d $outDir -s $annoDir @$out.rsp @$srcJarDir/list @$annoDir/list ; fi ) && ` +
 				`${config.SoongZipCmd} -jar -o $annoSrcJar.tmp -C $annoDir -D $annoDir && ` +
 				`${config.SoongZipCmd} -jar -o $out.tmp -C $outDir -D $outDir && ` +
-				`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; fi && ` +
-				`if ! cmp -s "$annoSrcJar.tmp" "$annoSrcJar"; then mv "$annoSrcJar.tmp" "$annoSrcJar"; fi && ` +
+				`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi && ` +
+				`if ! cmp -s "$annoSrcJar.tmp" "$annoSrcJar"; then mv "$annoSrcJar.tmp" "$annoSrcJar"; else rm -f "$annoSrcJar.tmp"; fi && ` +
 				`if [ -f "$out.pc_state.new" ]; then mv "$out.pc_state.new" "$out.pc_state"; fi && ` +
 				`rm -rf "$srcJarDir" "$outDir" && ` +
 				`if [ -n "$processorOutputs" ]; then touch "$processorOutputs"; fi`,

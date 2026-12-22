@@ -82,6 +82,22 @@ var (
 		},
 		"ldCmd", "crtBegin", "libFlags", "crtEnd", "ldFlags", "extraLibFlags")
 
+	ldHighmem = pctx.AndroidStaticRule("ldHighmem",
+		blueprint.RuleParams{
+			Command: "$ldCmd ${crtBegin} @${out}.rsp " +
+				"${crtEnd} -o ${out} ${ldFlags} ${extraLibFlags}",
+			CommandDeps:    []string{"$ldCmd"},
+			Rspfile:        "${out}.rsp",
+			RspfileContent: "${in} ${libFlags}",
+			// clang -Wl,--out-implib doesn't update its output file if it hasn't changed.
+			Restat:         true,
+			Pool:           android.HighmemPool,
+			Remote:         blueprint.RemoteEnabled,
+			RemotePlatform: blueprint.RemotePlatformJava16,
+			RemoteTimeout:  30,
+		},
+		"ldCmd", "crtBegin", "libFlags", "crtEnd", "ldFlags", "extraLibFlags")
+
 	// Rules for .o files to combine to other .o files, using ld partial linking.
 	partialLd = pctx.AndroidStaticRule("partialLd",
 		blueprint.RuleParams{
@@ -1099,8 +1115,13 @@ func transformObjToDynamicBinary(ctx android.ModuleContext,
 		"crtEnd":        strings.Join(crtEnd.Strings(), " "),
 	}
 
+	ldRule := ld
+	if slices.Contains(ldFlags.Flags, "-flto=full") {
+		ldRule = ldHighmem
+	}
+
 	ctx.Build(pctx, android.BuildParams{
-		Rule:            ld,
+		Rule:            ldRule,
 		Description:     "link " + outputFile.Base(),
 		Output:          outputFile,
 		ImplicitOutputs: implicitOutputs,

@@ -224,13 +224,9 @@ func installCleanIfNecessary(ctx Context, config Config) {
 // all files which were potentially built with partial compile, so that they
 // get rebuilt with that turned off.
 func partialCompileCleanIfNecessary(ctx Context, config Config) {
-	// No need to ever clean unless TARGET_BUILD_VARIANT=eng.
-	if config.TargetBuildVariant() != "eng" {
-		return
-	}
-
 	configFile := config.DevicePreviousUsePartialCompile()
 	currentValue, _ := config.Environment().Get("SOONG_USE_PARTIAL_COMPILE")
+	variant := config.TargetBuildVariant()
 
 	ensureDirectoriesExist(ctx, filepath.Dir(configFile))
 
@@ -244,8 +240,9 @@ func partialCompileCleanIfNecessary(ctx Context, config Config) {
 	previousValueBytes, err := ioutil.ReadFile(configFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// Just write the new config file, no old config file to worry about.
-			writeValue()
+			if variant == "eng" || variant == "userdebug" {
+				writeValue()
+			}
 			return
 		} else {
 			ctx.Fatalln("Failed to read previous use partial compile config:", err)
@@ -253,6 +250,10 @@ func partialCompileCleanIfNecessary(ctx Context, config Config) {
 	}
 
 	previousValue := string(previousValueBytes)
+	// Skip cleaning on user builds unless transitioning away from partial compile.
+	if variant != "eng" && variant != "userdebug" && previousValue != "true" {
+		return
+	}
 	switch previousValue {
 	case currentValue:
 		// Same value as before - nothing left to do here.

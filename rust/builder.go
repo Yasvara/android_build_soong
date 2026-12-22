@@ -48,6 +48,22 @@ var (
 		},
 		"rustcFlags", "linkerScriptFlags", "earlyLinkFlags", "linkFlags", "libFlags", "crtBegin", "crtEnd", "emitType", "envVars", "soongSrcsFile")
 
+	rustcHighmem = pctx.AndroidStaticRule("rustcHighmem",
+		blueprint.RuleParams{
+			Command: "$relPwd ${SoongEnvCmd} -i --allow PWD --allow TMPDIR $envVars ${RustcWrapper} ${rustcCmd} " +
+				"-C linker=${RustcLinkerCmd} -C link-args=\"--android-clang-bin=${config.ClangCmd} ${linkerScriptFlags}\" " +
+				"-C link-args=@${out}.clang.rsp " +
+				"--emit ${emitType} -o $out --emit dep-info=$out.d.raw $in ${libFlags} $rustcFlags" +
+				" && ${DepfileVerifier} --check-suffix-only $out.d ${soongSrcsFile}",
+			CommandDeps:    []string{"$rustcCmd", "${RustcLinkerCmd}", "${config.ClangCmd}", "${config.LlvmDlltool}", "${config.LlvmAr}", "${DepfileVerifier}", "${RustcWrapper}", "${SoongEnvCmd}"},
+			Rspfile:        "${out}.clang.rsp",
+			RspfileContent: "${crtBegin} ${earlyLinkFlags} ${linkFlags} ${crtEnd}",
+			Pool:           android.HighmemPool,
+			Remote:         blueprint.RemoteEnabled,
+			RemotePlatform: blueprint.RemotePlatformJava16,
+		},
+		"rustcFlags", "linkerScriptFlags", "earlyLinkFlags", "linkFlags", "libFlags", "crtBegin", "crtEnd", "emitType", "envVars", "soongSrcsFile")
+
 	_       = pctx.SourcePathVariable("rustdocCmd", "${config.RustBin}/rustdoc")
 	rustdoc = pctx.AndroidStaticRule("rustdoc",
 		blueprint.RuleParams{
@@ -430,8 +446,11 @@ func transformSrctoCrate(ctx android.ModuleContext, main android.Path, deps Path
 	// Suppress an implicit sysroot
 	rustcFlags = append(rustcFlags, "--sysroot=/dev/null")
 
-	// Enable incremental compilation if requested by user
-	if ctx.Config().IsEnvTrue("SOONG_RUSTC_INCREMENTAL") {
+	// Enable incremental compilation if requested by user, except when this
+	// specific invocation uses -C lto=fat (where rustc 1.96+ SIGSEGVs in
+	// run_thin_lto when combining -C lto=fat with -C incremental).
+	hasFatLto := slices.Contains(rustcFlags, "-C lto=fat")
+	if ctx.Config().IsEnvTrue("SOONG_RUSTC_INCREMENTAL") && !hasFatLto {
 		incrementalPath := android.PathForOutput(ctx, "rustc").String()
 
 		rustcFlags = append(rustcFlags, "-C incremental="+incrementalPath)
@@ -591,8 +610,16 @@ func transformSrctoCrate(ctx android.ModuleContext, main android.Path, deps Path
 		}
 	}
 
+	rustcRule := rustc
+	if hasFatLto {
+		switch t.crateType {
+		case "bin", "dylib", "cdylib", "staticlib":
+			rustcRule = rustcHighmem
+		}
+	}
+
 	ctx.Build(pctx, android.BuildParams{
-		Rule:            rustc,
+		Rule:            rustcRule,
 		Description:     "rustc " + main.Rel(),
 		Output:          outputFile,
 		Inputs:          inputs,

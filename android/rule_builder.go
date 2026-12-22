@@ -1060,15 +1060,19 @@ func (r *RuleBuilder) Build(name string, desc string) {
 		i++
 	}
 
-	_, file, line, ok := runtime.Caller(1)
-	if !ok {
-		panic("Could not get caller of rulebuilder")
-	}
-	// absSrcDir is "" in tests, and the build-tools build runs `go test` directly, without going
-	// through soong/blueprint, so -trimpath is not used. Also developers run `go test` locally
-	// without -trimpath, so relax this check in that case.
-	if filepath.IsAbs(file) && absSrcDir != "" {
-		panic(fmt.Sprintf("runtime.Caller returned absolute path, missing -trimpath? %s", file))
+	var source string
+	if r.ctx.Config().IsActionSandboxedBuild() {
+		_, file, line, ok := runtime.Caller(1)
+		if !ok {
+			panic("Could not get caller of rulebuilder")
+		}
+		// absSrcDir is "" in tests, and the build-tools build runs `go test` directly, without going
+		// through soong/blueprint, so -trimpath is not used. Also developers run `go test` locally
+		// without -trimpath, so relax this check in that case.
+		if filepath.IsAbs(file) && absSrcDir != "" {
+			panic(fmt.Sprintf("runtime.Caller returned absolute path, missing -trimpath? %s", file))
+		}
+		source = fmt.Sprintf("%s:%d", file, line)
 	}
 
 	var directoryImplicits DirectoryPaths
@@ -1102,7 +1106,7 @@ func (r *RuleBuilder) Build(name string, desc string) {
 			RspfileContent:  rspFileContent,
 			Pool:            pool,
 			SandboxDisabled: r.sandboxDisabled,
-			Source:          fmt.Sprintf("%s:%d", file, line),
+			Source:          source,
 			Remote:          r.remote,
 			RemotePlatform:  r.remotePlatform,
 			RemoteTimeout:   r.remoteTimeout,

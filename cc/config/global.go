@@ -454,7 +454,7 @@ var (
 
 func init() {
 	if runtime.GOOS == "linux" {
-		commonGlobalCflags = append(commonGlobalCflags, "-fdebug-prefix-map=/proc/self/cwd=")
+		commonGlobalCflags = append(commonGlobalCflags, "-ffile-prefix-map=/proc/self/cwd=")
 	}
 	if runtime.GOOS == "darwin" {
 		commonGlobalCflags = append(commonGlobalCflags, "-Wno-unguarded-availability")

@@ -659,6 +659,8 @@ func newConfig(ctx Context, isDumpVar bool, args ...string) Config {
 
 		// Set in envsetup.sh, reset in makefiles
 		"ANDROID_JAVA_TOOLCHAIN",
+		"ANDROID_JAVA_HOME",
+		"JAVA_HOME",
 
 		// Set by envsetup.sh, but shouldn't be used inside the build because envsetup.sh is optional
 		"ANDROID_BUILD_TOP",

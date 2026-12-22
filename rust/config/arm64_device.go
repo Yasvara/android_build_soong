@@ -178,12 +178,13 @@ func Arm64ToolchainFactory(arch android.Arch) Toolchain {
 	toolchainRustFlags = append(toolchainRustFlags, deviceGlobalRustFlags...)
 
 	if arch.CpuVariant == "cortex-a720" {
-		// onyx's speed-over-hardening policy, matching cc's cortex-a720 flags: no PAC/BTI,
-		// stack protector, frame pointers or overflow checks. Tune for the A720, but keep SVE
-		// off: the onyx kernel does not expose it (see cc's armv9-a flags).
+		// onyx (SM8735) speed-over-hardening policy, matching cc's cortex-a720 flags: no PAC/BTI,
+		// stack protector, frame pointers or overflow checks. Enable verified stable SM8735
+		// SIMD/crypto features (including +aes,+sha2,+sha3 not implied by cortex-a720 alone),
+		// and keep SVE/SVE2 off since the onyx kernel does not expose them in HWCAP.
 		toolchainRustFlags = append(toolchainRustFlags,
 			"-C target-cpu=cortex-a720",
-			"-C target-feature=-sve,-sve2",
+			"-C target-feature=+neon,+crc,+lse,+dotprod,+fp16,+i8mm,+bf16,+aes,+sha2,+sha3,-sve,-sve2",
 			"-C overflow-checks=off",
 			"-C force-frame-pointers=n",
 			"-Z stack-protector=none")

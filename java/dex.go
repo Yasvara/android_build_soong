@@ -314,7 +314,10 @@ func (d *dexer) ProguardFlagsFiles(ctx android.ModuleContext) proguardFlagsFiles
 var d8IncClean = pctx.AndroidStaticRule("d8Inc-partialcompileclean",
 	blueprint.RuleParams{
 		Command2: blueprint.NewCommand(
-			android.Rm, ` -rf "${outDir}" "${builtOut}" "${d8Deps}" "${outDepfile}"`),
+			android.Rm, ` -rf "${outDir}" "${builtOut}" "${d8Deps}" "${outDepfile}" ` +
+				`"${builtOut}.input.pc_state" "${builtOut}.deps.pc_state" ` +
+				`"${builtOut}.input.pc_state.new" "${builtOut}.deps.pc_state.new" ` +
+				`"${builtOut}.rsp" "${builtOut}.inc.rsp"`),
 	}, "outDir", "d8Flags", "d8Deps", "zipFlags", "mergeZipsFlags", "builtOut", "outDepfile",
 )
 
@@ -327,7 +330,9 @@ var d8Inc = pctx.AndroidStaticRule("d8Inc",
 			`PATH=${config.JavaToolchain}:$$PATH ` +
 			`${config.D8Cmd} ${config.D8Flags} $d8Flags --output $outDir --no-dex-input-jar $in --packages $out.rsp --mod-packages $out.inc.rsp --package-output $outDir/packages && ` +
 			`${config.SoongZipCmd} $zipFlags -o $outDir/classes.dex.jar -C $outDir -f "$outDir/classes*.dex" && ` +
-			`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out $outDir/classes.dex.jar $in && ` +
+			`rm -f "$out.tmp" && ` +
+			`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out.tmp $outDir/classes.dex.jar $in && ` +
+			`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi && ` +
 			`if [ -f "$out.input.pc_state.new" ]; then mv "$out.input.pc_state.new" "$out.input.pc_state" && ` +
 			`rm -rf $out.input.pc_state.new; fi && ` +
 			`if [ -f "$out.deps.pc_state.new" ]; then mv "$out.deps.pc_state.new" "$out.deps.pc_state" && ` +
@@ -342,6 +347,7 @@ var d8Inc = pctx.AndroidStaticRule("d8Inc",
 			"${config.MergeZipsCmd}",
 			"${config.UsePartialCompileFile}",
 		},
+		Restat:          true,
 		SandboxDisabled: true,
 	}, "outDir", "d8Flags", "zipFlags", "mergeZipsFlags", "d8Deps")
 
@@ -351,9 +357,12 @@ var d8IncR8Clean = pctx.AndroidStaticRule("d8Incr8-partialcompileclean",
 		Command2: blueprint.NewCommand(
 			android.Rm, ` -rf "${outDir}" "${outDict}" "${outConfig}" "${outUsage}" `,
 			`"${outUsageZip}" "${outUsageDir}" "${outDepfile}" "${resourcesOutput}" `,
-			`"${outR8ArtProfile}" ${builtOut} ${d8Deps}`),
+			`"${outR8ArtProfile}" ${builtOut} ${d8Deps} `,
+			`"${builtOut}.input.pc_state" "${builtOut}.deps.pc_state" `,
+			`"${builtOut}.input.pc_state.new" "${builtOut}.deps.pc_state.new" `,
+			`"${builtOut}.rsp" "${builtOut}.inc.rsp"`),
 	}, "outDir", "outDict", "outConfig", "outUsage", "outUsageZip", "outUsageDir", "builtOut",
-	"d8Flags", "d8Deps", "r8Flags", "zipFlags", "mergeZipsFlags", "resourcesOutput",
+	"d8Flags", "d8Deps", "r8Flags", "zipFlags", "mergeZipsFlags", "resourcesInput", "resourcesOutput",
 	"outR8ArtProfile", "implicits", "outDepfile",
 )
 
@@ -362,10 +371,13 @@ var d8IncR8 = pctx.AndroidStaticRule("d8Incr8", blueprint.RuleParams{
 		`rm -rf "$outDict" "$outConfig" "${outUsageDir}" "${outDepfile}" && ` +
 		`mkdir -p $$(dirname ${outUsage}) && ` +
 		`. ${config.UsePartialCompileFile} && ` +
-		`if [ -n "$${SOONG_USE_PARTIAL_COMPILE}" ]; then ` +
-		` for f in "${outConfig}" "${outDict}" "${outUsage}" "${resourcesOutput}"; do ` +
+		`if [ "$${SOONG_USE_PARTIAL_COMPILE}" = "true" ]; then ` +
+		` for f in "${outConfig}" "${outDict}" "${outUsage}"; do ` +
 		`   test -n "$${f}" && test ! -f "$${f}" && mkdir -p "$$(dirname "$${f}")" && touch "$${f}" || true; ` +
 		` done && ` +
+		` if [ -n "${resourcesOutput}" ]; then ` +
+		`   mkdir -p "$$(dirname "${resourcesOutput}")" && cp -f "${resourcesInput}" "${resourcesOutput}"; ` +
+		` fi && ` +
 		` ${config.IncrementalDexInputCmd} --classesJar $in --dexTarget $out --deps $d8Deps --outputDir $outDir --packageOutputDir $outDir/packages && ` +
 		` ${config.D8Cmd} ${config.D8Flags} $d8Flags --output $outDir --no-dex-input-jar $in --packages $out.rsp --mod-packages $out.inc.rsp --package-output $outDir/packages && ` +
 		// outDepfile is expected as an output file but we don't use r8 in this branch
@@ -380,10 +392,12 @@ var d8IncR8 = pctx.AndroidStaticRule("d8Incr8", blueprint.RuleParams{
 		` --deps-file ${outDepfile} && ` +
 		` touch "${outDict}" "${outConfig}" "${outUsage}"; ` +
 		`fi && ` +
-		`${config.SoongZipCmd} -o ${outUsageZip} -C ${outUsageDir} -f ${outUsage} && ` +
+		`${config.SoongZipCmd} -write_if_changed -o ${outUsageZip} -C ${outUsageDir} -f ${outUsage} && ` +
 		`rm -rf ${outUsageDir} && ` +
 		`${config.SoongZipCmd} $zipFlags -o $outDir/classes.dex.jar -C $outDir -f "$outDir/classes*.dex" && ` +
-		`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out $outDir/classes.dex.jar $in && ` +
+		`rm -f "$out.tmp" && ` +
+		`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out.tmp $outDir/classes.dex.jar $in && ` +
+		`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi && ` +
 		`if [ -f "$out.input.pc_state.new" ]; then mv "$out.input.pc_state.new" "$out.input.pc_state" && ` +
 		`rm -rf $out.input.pc_state.new; fi && ` +
 		`if [ -f "$out.deps.pc_state.new" ]; then mv "$out.deps.pc_state.new" "$out.deps.pc_state" && ` +
@@ -397,10 +411,11 @@ var d8IncR8 = pctx.AndroidStaticRule("d8Incr8", blueprint.RuleParams{
 		"${config.MergeZipsCmd}",
 		"${config.UsePartialCompileFile}",
 	},
+	Restat:          true,
 	SandboxDisabled: true,
 }, "outDir", "outDict", "outConfig", "outUsage", "outUsageZip", "outUsageDir",
 	"outDepfile", "d8Flags", "d8Deps", "r8Flags", "zipFlags", "mergeZipsFlags",
-	"resourcesOutput", "outR8ArtProfile")
+	"resourcesInput", "resourcesOutput", "outR8ArtProfile")
 
 var d8 = pctx.AndroidStaticRule("d8",
 	blueprint.RuleParams{
@@ -408,7 +423,9 @@ var d8 = pctx.AndroidStaticRule("d8",
 			`PATH=${config.JavaToolchain}:$$PATH ` +
 			`${config.D8Cmd} ${config.D8Flags} $d8Flags --output $outDir --no-dex-input-jar $in && ` +
 			`${config.SoongZipCmd} $zipFlags -o $outDir/classes.dex.jar -C $outDir -f "$outDir/classes*.dex" && ` +
-			`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out $outDir/classes.dex.jar $in && ` +
+			`rm -f "$out.tmp" && ` +
+			`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out.tmp $outDir/classes.dex.jar $in && ` +
+			`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi && ` +
 			`rm -f "$outDir"/classes*.dex "$outDir/classes.dex.jar"`,
 		CommandDeps: []string{
 			"${config.D8Cmd}",
@@ -422,8 +439,11 @@ var d8 = pctx.AndroidStaticRule("d8",
 			android.Basename,
 			android.Dirname,
 			android.Expr,
+			android.Cmp,
+			android.Mv,
 			config.JavaCmdTool,
 		},
+		Restat:         true,
 		Remote:         blueprint.RemoteEnabled,
 		RemotePlatform: blueprint.RemotePlatformJava16,
 	}, "outDir", "d8Flags", "zipFlags", "mergeZipsFlags")
@@ -435,7 +455,7 @@ var d8r8Clean = pctx.AndroidStaticRule("d8r8-partialcompileclean",
 			`"${resourcesOutput}" "${outR8ArtProfile}" ${builtOut}`,
 		SandboxDisabled: true,
 	}, "outDir", "outDict", "outConfig", "outUsage", "outUsageZip", "outUsageDir", "builtOut",
-	"d8Flags", "r8Flags", "zipFlags", "mergeZipsFlags", "resourcesOutput", "outR8ArtProfile",
+	"d8Flags", "r8Flags", "zipFlags", "mergeZipsFlags", "resourcesInput", "resourcesOutput", "outR8ArtProfile",
 	"implicits", "outDepfile",
 )
 
@@ -444,10 +464,13 @@ var d8r8 = pctx.AndroidStaticRule("d8r8", blueprint.RuleParams{
 		`rm -f "$outDict" && rm -f "$outConfig" && rm -rf "${outUsageDir}" && ` +
 		`mkdir -p $$(dirname ${outUsage}) && ` +
 		`. ${config.UsePartialCompileFile} && ` +
-		`if [ -n "$${SOONG_USE_PARTIAL_COMPILE}" ]; then ` +
-		` for f in "${outConfig}" "${outDict}" "${outUsage}" "${resourcesOutput}"; do ` +
+		`if [ "$${SOONG_USE_PARTIAL_COMPILE}" = "true" ]; then ` +
+		` for f in "${outConfig}" "${outDict}" "${outUsage}"; do ` +
 		`   test -n "$${f}" && test ! -f "$${f}" && mkdir -p "$$(dirname "$${f}")" && touch "$${f}" || true; ` +
 		` done && ` +
+		` if [ -n "${resourcesOutput}" ]; then ` +
+		`   mkdir -p "$$(dirname "${resourcesOutput}")" && cp -f "${resourcesInput}" "${resourcesOutput}"; ` +
+		` fi && ` +
 		` ${config.D8Cmd} ${config.D8Flags} $d8Flags --output $outDir --no-dex-input-jar $in; ` +
 		`else ` +
 		` ${config.R8Cmd} ${config.R8Flags} $r8Flags -injars $in --output $outDir ` +
@@ -458,10 +481,12 @@ var d8r8 = pctx.AndroidStaticRule("d8r8", blueprint.RuleParams{
 		` --deps-file ${outDepfile} && ` +
 		` touch "${outDict}" "${outConfig}" "${outUsage}"; ` +
 		`fi && ` +
-		`${config.SoongZipCmd} -o ${outUsageZip} -C ${outUsageDir} -f ${outUsage} && ` +
+		`${config.SoongZipCmd} -write_if_changed -o ${outUsageZip} -C ${outUsageDir} -f ${outUsage} && ` +
 		`rm -rf ${outUsageDir} && ` +
 		`${config.SoongZipCmd} $zipFlags -o $outDir/classes.dex.jar -C $outDir -f "$outDir/classes*.dex" && ` +
-		`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out $outDir/classes.dex.jar $in && ` +
+		`rm -f "$out.tmp" && ` +
+		`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out.tmp $outDir/classes.dex.jar $in && ` +
+		`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi && ` +
 		`rm -f "$outDir"/classes*.dex "$outDir/classes.dex.jar" `,
 	CommandDeps: []string{
 		"${config.D8Cmd}",
@@ -472,9 +497,10 @@ var d8r8 = pctx.AndroidStaticRule("d8r8", blueprint.RuleParams{
 		"${config.MergeZipsCmd}",
 		"${config.UsePartialCompileFile}",
 	},
+	Restat:          true,
 	SandboxDisabled: true,
 }, "outDir", "outDict", "outConfig", "outUsage", "outUsageZip", "outUsageDir", "outDepfile",
-	"d8Flags", "r8Flags", "zipFlags", "mergeZipsFlags", "resourcesOutput", "outR8ArtProfile")
+	"d8Flags", "r8Flags", "zipFlags", "mergeZipsFlags", "resourcesInput", "resourcesOutput", "outR8ArtProfile")
 
 var r8 = pctx.AndroidStaticRule("r8",
 	blueprint.RuleParams{
@@ -489,10 +515,12 @@ var r8 = pctx.AndroidStaticRule("r8",
 			`-printusage ${outUsage} ` +
 			`--deps-file ${outDepfile} && ` +
 			`touch "${outDict}" "${outConfig}" "${outUsage}" && ` +
-			`${config.SoongZipCmd} -o ${outUsageZip} -C ${outUsageDir} -f ${outUsage} && ` +
+			`${config.SoongZipCmd} -write_if_changed -o ${outUsageZip} -C ${outUsageDir} -f ${outUsage} && ` +
 			`rm -rf ${outUsageDir} && ` +
 			`${config.SoongZipCmd} $zipFlags -o $outDir/classes.dex.jar -C $outDir -f "$outDir/classes*.dex" && ` +
-			`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out $outDir/classes.dex.jar $in && ` +
+			`rm -f "$out.tmp" && ` +
+			`${config.MergeZipsCmd} -D -stripFile "**/*.class" $mergeZipsFlags $out.tmp $outDir/classes.dex.jar $in && ` +
+			`if ! cmp -s "$out.tmp" "$out"; then mv "$out.tmp" "$out"; else rm -f "$out.tmp"; fi && ` +
 			`rm -f "$outDir"/classes*.dex "$outDir/classes.dex.jar"`,
 		CommandDeps: []string{
 			"${config.R8Cmd}",
@@ -506,14 +534,17 @@ var r8 = pctx.AndroidStaticRule("r8",
 			android.Dirname,
 			android.Basename,
 			android.Cp,
+			android.Cmp,
+			android.Mv,
 			android.Touch,
 			android.Expr,
 			config.JavaCmdTool,
 		},
+		Restat:         true,
 		Remote:         blueprint.RemoteEnabled,
 		RemotePlatform: blueprint.RemotePlatformJava16,
 	}, "outDir", "outDict", "outConfig", "outUsage", "outUsageZip", "outUsageDir", "outDepfile",
-	"r8Flags", "zipFlags", "mergeZipsFlags", "resourcesOutput", "outR8ArtProfile")
+	"r8Flags", "zipFlags", "mergeZipsFlags", "resourcesInput", "resourcesOutput", "outR8ArtProfile")
 
 var proguardDictToProto = pctx.AndroidStaticRule("proguard_dict_to_proto", blueprint.RuleParams{
 	Command2: blueprint.NewCommand(
@@ -1000,6 +1031,7 @@ func (d *dexer) compileDex(ctx android.ModuleContext, dexParams *compileDexParam
 		args["outUsageZip"] = proguardUsageZip.String()
 		if d.resourcesInput.Valid() {
 			implicitOutputs = append(implicitOutputs, resourcesOutput)
+			args["resourcesInput"] = d.resourcesInput.Path().String()
 			args["resourcesOutput"] = resourcesOutput.String()
 		}
 

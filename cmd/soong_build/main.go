@@ -107,6 +107,7 @@ func newContext(configuration android.Config) *android.Context {
 	ctx.SetNameInterface(newNameResolver(configuration))
 	ctx.SetAllowMissingDependencies(configuration.AllowMissingDependencies())
 	ctx.AddSourceRootDirs(configuration.SourceRootDirs()...)
+	ctx.SkipCloneModulesAfterMutators = true
 	return ctx
 }
 

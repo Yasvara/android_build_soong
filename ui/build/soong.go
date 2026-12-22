@@ -324,6 +324,16 @@ func (pb PrimaryBuilderFactory) primaryBuilderInvocation(config Config) bootstra
 
 	commonArgs = append(commonArgs, "-l", filepath.Join(pb.config.FileListDir(), "Android.bp.list"))
 	invocationEnv := make(map[string]string)
+	if gogc, ok := config.Environment().Get("SOONG_BUILD_GOGC"); ok && gogc != "" {
+		invocationEnv["GOGC"] = gogc
+	} else if config.TotalRAM() >= 32*1024*1024*1024 {
+		invocationEnv["GOGC"] = "400"
+	}
+	if gomemlimit, ok := config.Environment().Get("SOONG_BUILD_GOMEMLIMIT"); ok && gomemlimit != "" {
+		invocationEnv["GOMEMLIMIT"] = gomemlimit
+	} else if config.TotalRAM() >= 32*1024*1024*1024 {
+		invocationEnv["GOMEMLIMIT"] = "28GiB"
+	}
 	if pb.debugPort != "" {
 		//debug mode
 		commonArgs = append(commonArgs, "--delve_listen", pb.debugPort,
@@ -362,10 +372,10 @@ func (pb PrimaryBuilderFactory) primaryBuilderInvocation(config Config) bootstra
 		timestamp := pb.config.PartialAnalysisTimestamp()
 		implicits = append(implicits, timestamp)
 		retriggerPartialAnalysis := false
-		if exists, err := fileExists(timestamp); err != nil && !exists {
+		if exists, err := fileExists(timestamp); err != nil || !exists {
 			// timestamp does not exist, likely first build.
 			retriggerPartialAnalysis = true
-		} else if exists, err := fileExists(pb.config.PartialAnalysisAvailableModulesFromFile()); err != nil && !exists {
+		} else if exists, err := fileExists(pb.config.PartialAnalysisAvailableModulesFromFile()); err != nil || !exists {
 			// module names from previous partial analysis does not exist, likely first build.
 			retriggerPartialAnalysis = true
 		} else {

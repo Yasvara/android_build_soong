@@ -44,6 +44,9 @@ func cipdPath(config Config) string {
 }
 
 func shouldRunCIPDProxy(ctx Context, config Config) bool {
+	if !config.UseRBE() && !config.Environment().IsEnvTrue("SOONG_ENABLE_CIPD_PROXY") {
+		return false
+	}
 	cipdPath := cipdPath(config)
 	_, err := os.Stat(cipdPath)
 	if err != nil {

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/blueprint"
 	"github.com/google/blueprint/syncmap"
@@ -39,27 +40,30 @@ func registerNamespaceBuildComponents(ctx RegistrationContext) {
 type sortedNamespaces struct {
 	lock   sync.Mutex
 	items  []*Namespace
-	sorted bool
+	sorted atomic.Bool
 }
 
 func (s *sortedNamespaces) add(namespace *Namespace) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if s.sorted {
+	if s.sorted.Load() {
 		panic("It is not supported to call sortedNamespaces.add() after sortedNamespaces.sortedItems()")
 	}
 	s.items = append(s.items, namespace)
 }
 
 func (s *sortedNamespaces) sortedItems() []*Namespace {
+	if s.sorted.Load() {
+		return s.items
+	}
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if !s.sorted {
+	if !s.sorted.Load() {
 		less := func(i int, j int) bool {
 			return s.items[i].Path < s.items[j].Path
 		}
 		sort.Slice(s.items, less)
-		s.sorted = true
+		s.sorted.Store(true)
 	}
 	return s.items
 }

@@ -1645,6 +1645,13 @@ type OutputPath struct {
 }
 
 func (p OutputPath) withRel(rel string) OutputPath {
+	if rel != "" && p.path != "" && isCleanPathAllowAbs(p.fullPath) && isCleanRelativePath(rel, true) && strings.HasSuffix(p.fullPath, p.path) {
+		newFullPath := p.fullPath + "/" + rel
+		p.path = newFullPath[len(newFullPath)-(len(p.path)+1+len(rel)):]
+		p.rel = rel
+		p.fullPath = newFullPath
+		return p
+	}
 	p.basePath = p.basePath.withRel(rel)
 	p.fullPath = filepath.Join(p.fullPath, rel)
 	return p
@@ -1713,13 +1720,47 @@ func pathForBuildToolDep(ctx PathContext, path string) toolDepPath {
 // validated to not escape the build dir.
 // On error, it will return a usable, but invalid OutputPath, and report a ModuleError.
 func PathForOutput(ctx PathContext, pathComponents ...string) OutputPath {
+	soongOutDir := ctx.Config().soongOutDir
+	if isCleanPathAllowAbs(soongOutDir) {
+		allClean := true
+		nonEmptyCount := 0
+		totalLen := 0
+		for _, c := range pathComponents {
+			if c == "" {
+				continue
+			}
+			if !isCleanRelativePath(c, false) {
+				allClean = false
+				break
+			}
+			nonEmptyCount++
+			totalLen += len(c)
+		}
+		if allClean {
+			if nonEmptyCount == 0 {
+				return OutputPath{basePath{"", ""}, soongOutDir, soongOutDir}
+			}
+			var b strings.Builder
+			b.Grow(len(soongOutDir) + nonEmptyCount + totalLen)
+			b.WriteString(soongOutDir)
+			for _, c := range pathComponents {
+				if c == "" {
+					continue
+				}
+				b.WriteByte('/')
+				b.WriteString(c)
+			}
+			fullPath := b.String()
+			return OutputPath{basePath{fullPath[len(soongOutDir)+1:], ""}, soongOutDir, fullPath}
+		}
+	}
 	path, err := validatePath(pathComponents...)
 	if err != nil {
 		reportPathError(ctx, err)
 	}
-	fullPath := filepath.Join(ctx.Config().soongOutDir, path)
+	fullPath := filepath.Join(soongOutDir, path)
 	path = fullPath[len(fullPath)-len(path):]
-	return OutputPath{basePath{path, ""}, ctx.Config().soongOutDir, fullPath}
+	return OutputPath{basePath{path, ""}, soongOutDir, fullPath}
 }
 
 // PathsForOutput returns Paths rooted from outDir
@@ -1923,6 +1964,76 @@ func pathForModuleOut(ctx ModuleOutPathContext) OutputPath {
 	return PathForOutput(ctx, ".intermediates", ctx.ModuleDir(), ctx.ModuleName(), ctx.ModuleSubDir())
 }
 
+func pathForModuleOutWithRel(ctx ModuleOutPathContext, extraDir, rel string) OutputPath {
+	soongOutDir := ctx.Config().soongOutDir
+	dir := ctx.ModuleDir()
+	name := ctx.ModuleName()
+	subdir := ctx.ModuleSubDir()
+	if isCleanPathAllowAbs(soongOutDir) &&
+		(dir == "" || isCleanRelativePath(dir, false)) &&
+		(name == "" || isCleanRelativePath(name, false)) &&
+		(subdir == "" || isCleanRelativePath(subdir, false)) &&
+		(extraDir == "" || isCleanRelativePath(extraDir, false)) &&
+		(rel == "" || isCleanRelativePath(rel, false)) {
+		const intermediates = ".intermediates"
+		totalLen := len(soongOutDir) + 1 + len(intermediates)
+		if dir != "" {
+			totalLen += 1 + len(dir)
+		}
+		if name != "" {
+			totalLen += 1 + len(name)
+		}
+		if subdir != "" {
+			totalLen += 1 + len(subdir)
+		}
+		if extraDir != "" {
+			totalLen += 1 + len(extraDir)
+		}
+		if rel != "" {
+			totalLen += 1 + len(rel)
+		}
+		var b strings.Builder
+		b.Grow(totalLen)
+		b.WriteString(soongOutDir)
+		b.WriteByte('/')
+		pathStart := b.Len()
+		b.WriteString(intermediates)
+		if dir != "" {
+			b.WriteByte('/')
+			b.WriteString(dir)
+		}
+		if name != "" {
+			b.WriteByte('/')
+			b.WriteString(name)
+		}
+		if subdir != "" {
+			b.WriteByte('/')
+			b.WriteString(subdir)
+		}
+		if extraDir != "" {
+			b.WriteByte('/')
+			b.WriteString(extraDir)
+		}
+		relStart := 0
+		if rel != "" {
+			b.WriteByte('/')
+			relStart = b.Len()
+			b.WriteString(rel)
+		}
+		fullPath := b.String()
+		relOut := ""
+		if rel != "" {
+			relOut = fullPath[relStart:]
+		}
+		return OutputPath{basePath{fullPath[pathStart:], relOut}, soongOutDir, fullPath}
+	}
+	out := pathForModuleOut(ctx)
+	if extraDir != "" {
+		out = out.withRel(extraDir)
+	}
+	return out.withRel(rel)
+}
+
 // PathForModuleOut returns a Path representing the paths... under the module's
 // output directory.
 func PathForModuleOut(ctx ModuleOutPathContext, paths ...string) ModuleOutPath {
@@ -1931,7 +2042,7 @@ func PathForModuleOut(ctx ModuleOutPathContext, paths ...string) ModuleOutPath {
 		reportPathError(ctx, err)
 	}
 	return ModuleOutPath{
-		OutputPath: pathForModuleOut(ctx).withRel(p),
+		OutputPath: pathForModuleOutWithRel(ctx, "", p),
 	}
 }
 
@@ -1972,7 +2083,7 @@ func PathForModuleGen(ctx ModuleOutPathContext, paths ...string) ModuleGenPath {
 	}
 	return ModuleGenPath{
 		ModuleOutPath: ModuleOutPath{
-			OutputPath: pathForModuleOut(ctx).withRel("gen").withRel(p),
+			OutputPath: pathForModuleOutWithRel(ctx, "gen", p),
 		},
 	}
 }
@@ -2400,34 +2511,124 @@ func (p InstallPaths) Strings() []string {
 	return ret
 }
 
+// isCleanRelativePath reports whether p is a non-empty, already-clean relative
+// path (no leading/trailing '/', no "//", no "." or ".." path segments, and no
+// '$' when allowNinjaVariables is false). When true, filepath.Clean(p) == p and
+// p cannot escape its directory.
+func isCleanRelativePath(p string, allowNinjaVariables bool) bool {
+	n := len(p)
+	if n == 0 || p[0] == '/' || p[n-1] == '/' {
+		return false
+	}
+	segStart := 0
+	for i := 0; i < n; i++ {
+		c := p[i]
+		if c == '$' && !allowNinjaVariables {
+			return false
+		}
+		if c == '/' {
+			segLen := i - segStart
+			if segLen == 0 { // "//"
+				return false
+			}
+			if (segLen == 1 && p[segStart] == '.') ||
+				(segLen == 2 && p[segStart] == '.' && p[segStart+1] == '.') {
+				return false
+			}
+			segStart = i + 1
+		}
+	}
+	segLen := n - segStart
+	if (segLen == 1 && p[segStart] == '.') ||
+		(segLen == 2 && p[segStart] == '.' && p[segStart+1] == '.') {
+		return false
+	}
+	return true
+}
+
+// isCleanPathAllowAbs reports whether p is a non-empty, already-clean path,
+// allowing a single leading '/' (excluding bare "/") for absolute outDir paths.
+func isCleanPathAllowAbs(p string) bool {
+	if len(p) == 0 {
+		return false
+	}
+	if p[0] == '/' {
+		if len(p) == 1 {
+			return false
+		}
+		return isCleanRelativePath(p[1:], true)
+	}
+	return isCleanRelativePath(p, true)
+}
+
 // validatePathInternal ensures that a path does not leave its component, and
 // optionally doesn't contain Ninja variables.
 func validatePathInternal(allowNinjaVariables bool, pathComponents ...string) (string, error) {
+	allClean := true
+	nonEmptyCount := 0
+	firstNonEmptyIdx := -1
+	totalLen := 0
 	initialEmpty := 0
 	finalEmpty := 0
+
 	for i, path := range pathComponents {
+		if i == finalEmpty && pathComponents[len(pathComponents)-1-i] == "" {
+			finalEmpty++
+		}
+		if path == "" {
+			if i == initialEmpty {
+				initialEmpty++
+			}
+			continue
+		}
+
+		if isCleanRelativePath(path, allowNinjaVariables) {
+			if nonEmptyCount == 0 {
+				firstNonEmptyIdx = i
+			}
+			nonEmptyCount++
+			totalLen += len(path)
+			continue
+		}
+
+		allClean = false
 		if !allowNinjaVariables && strings.Contains(path, "$") {
 			return "", fmt.Errorf("Path contains invalid character($): %s", path)
 		}
 
-		path := filepath.Clean(path)
-		if path == ".." || strings.HasPrefix(path, "../") || strings.HasPrefix(path, "/") {
-			return "", fmt.Errorf("Path is outside directory: %s", path)
-		}
-
-		if i == initialEmpty && pathComponents[i] == "" {
-			initialEmpty++
-		}
-		if i == finalEmpty && pathComponents[len(pathComponents)-1-i] == "" {
-			finalEmpty++
+		cleaned := filepath.Clean(path)
+		if cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+			return "", fmt.Errorf("Path is outside directory: %s", cleaned)
 		}
 	}
+
 	// Optimization: filepath.Join("foo", "") returns a newly allocated copy
 	// of "foo", while filepath.Join("foo") does not.  Strip out any empty
 	// path components.
 	if initialEmpty == len(pathComponents) {
 		return "", nil
 	}
+
+	if allClean {
+		if nonEmptyCount == 1 {
+			return pathComponents[firstNonEmptyIdx], nil
+		}
+		var b strings.Builder
+		b.Grow(totalLen + nonEmptyCount - 1)
+		wrote := false
+		for _, path := range pathComponents {
+			if path == "" {
+				continue
+			}
+			if wrote {
+				b.WriteByte('/')
+			}
+			b.WriteString(path)
+			wrote = true
+		}
+		return b.String(), nil
+	}
+
 	nonEmptyPathComponents := pathComponents[initialEmpty : len(pathComponents)-finalEmpty]
 	// TODO: filepath.Join isn't necessarily correct with embedded ninja
 	// variables. '..' may remove the entire ninja variable, even if it

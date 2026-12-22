@@ -151,7 +151,8 @@ func (p *buildPropModule) GenerateAndroidBuildActions(ctx ModuleContext) {
 	cmd := rule.Command().BuiltTool("gen_build_prop")
 
 	cmd.FlagWithInput("--build-hostname-file=", config.BuildHostnameFile(ctx))
-	cmd.FlagWithInput("--build-number-file=", config.BuildNumberFile(ctx))
+	cmd.FlagWithArg("--build-number-file=", config.BuildNumberFile(ctx).String())
+	cmd.OrderOnly(config.BuildNumberFile(ctx))
 	cmd.FlagWithInput("--build-uuid-file=", config.BuildUUIDFile(ctx))
 	cmd.FlagWithInput("--build-fingerprint-file=", config.BuildFingerprintFile(ctx))
 	cmd.FlagWithInput("--build-system-fingerprint-file=", config.BuildSystemFingerprintFile(ctx))
